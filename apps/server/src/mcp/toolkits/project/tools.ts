@@ -111,6 +111,17 @@ const ProjectDeleteTool = Tool.make("t3_project_delete", {
     ManagedProjectFolders.ManagedProjectFolders,
   ],
 }).annotate(Tool.Destructive, true);
+const ThreadMoveTool = Tool.make("t3_thread_move", {
+  ...shared,
+  description:
+    "Move a finished thread to another project. Its folder must be that project's folder or one the project tracks; the thread keeps working there.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: ThreadId,
+    projectId: ProjectId,
+  }),
+  success: Schema.Struct({ threadId: ThreadId, projectId: ProjectId }),
+}).annotate(Tool.Destructive, false);
 const ProjectCloneTool = Tool.make("t3_project_clone", {
   ...shared,
   description:
@@ -198,4 +209,5 @@ export const ProjectToolkit = Toolkit.make(
   ProjectUpdateTool,
   ProjectDeleteTool,
   ProjectCloneTool,
+  ThreadMoveTool,
 );

@@ -1081,6 +1081,38 @@ const threadRenameCommand = Command.make("rename", {
   ),
 );
 
+const threadMoveCommand = Command.make("move", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  project: Flag.String("project").pipe(
+    Flag.withDescription(
+      "Project id or a path inside the project. The thread's folder must be that project's folder or one it tracks.",
+    ),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Move a finished thread to another project, keeping its folder."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.move")(function* (tools) {
+          const project = yield* resolveProject(tools, flags.project);
+          yield* tools.call(
+            "t3_thread_move",
+            { threadId, projectId: project.id },
+            Schema.Struct({ threadId: Schema.String, projectId: Schema.String }),
+          );
+          yield* flags.json
+            ? printJson({ threadId, projectId: project.id })
+            : Console.log(`Moved to ${project.title}.`);
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 const threadShowCommand = Command.make("show", {
   ...projectLocationFlags,
   thread: threadArgument,
@@ -1151,6 +1183,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadRenameCommand,
+    threadMoveCommand,
     threadShowCommand,
   ]),
 );

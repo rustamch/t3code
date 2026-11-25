@@ -108,6 +108,7 @@ import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -5919,10 +5920,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (Option.isNone(target) || target.value.deletedAt !== null) {
       return yield* reject(`cannot move to missing project ${command.projectId}.`);
     }
-    // The thread always lands in the project root, so the move must not change its cwd.
+    // The move must not change the thread's cwd: it lands in the project root, or keeps
+    // working in a folder the project tracks.
     const cwd = thread.worktreePath ?? Option.getOrUndefined(current)?.workspaceRoot;
-    if (cwd !== target.value.workspaceRoot) {
-      return yield* reject(`does not work in ${target.value.workspaceRoot}.`);
+    const atRoot = cwd === target.value.workspaceRoot;
+    const inTrackedFolder =
+      cwd !== undefined &&
+      target.value.trackedFolders.some((folder) => isWithinRoot(path, cwd, folder.path));
+    if (!atRoot && !inTrackedFolder) {
+      return yield* reject(
+        `does not work in ${target.value.workspaceRoot} or a folder that project tracks.`,
+      );
     }
     const now = yield* DateTime.now;
     yield* emit(
@@ -5933,7 +5941,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt: now,
-      payload: { ...thread, projectId: command.projectId, worktreePath: null, updatedAt: now },
+      payload: {
+        ...thread,
+        projectId: command.projectId,
+        worktreePath: atRoot ? null : (cwd ?? null),
+        updatedAt: now,
+      },
     });
   });
 

@@ -12783,7 +12783,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
       const otherFolder = yield* adopt(idleThreadId, otherProjectId, "other").pipe(Effect.flip);
       assert.equal(
         otherFolder.cause,
-        `Thread ${idleThreadId} does not work in /tmp/runtime-layer-adopt-other.`,
+        `Thread ${idleThreadId} does not work in /tmp/runtime-layer-adopt-other or a folder that project tracks.`,
       );
       const missing = yield* adopt(idleThreadId, ProjectId.make("missing"), "missing").pipe(
         Effect.flip,
@@ -12802,7 +12802,44 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
       assert.isNull(moved?.worktreePath);
       const stayed = shell.threads.find((thread) => thread.id === busyThreadId);
       assert.equal(stayed?.projectId, scratchProjectId);
-    }),
+
+      // A project that tracks the thread's folder takes it, and the thread keeps working there.
+      const checkout = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fileSystem) =>
+          fileSystem.makeTempDirectoryScoped({ prefix: "runtime-layer-adopt-" }),
+        ),
+        Effect.provide(NodeServices.layer),
+      );
+      const trackingProjectId = ProjectId.make("runtime-layer-adopt-tracking");
+      yield* projects.create({
+        commandId: CommandId.make("runtime-layer-adopt-tracking-create"),
+        projectId: trackingProjectId,
+        title: "Work",
+        workspaceRoot: "/tmp/runtime-layer-adopt-work",
+        trackedFolders: [{ path: checkout, name: "checkout" }],
+      });
+      const repoThreadId = ThreadId.make("runtime-layer-adopt-repo");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-adopt-repo-create"),
+        threadId: repoThreadId,
+        projectId: otherProjectId,
+        title: "Repo work",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: checkout,
+      });
+      yield* adopt(repoThreadId, trackingProjectId, "tracking");
+      const tracked = (yield* orchestrator.getShellSnapshot()).threads.find(
+        (thread) => thread.id === repoThreadId,
+      );
+      assert.equal(tracked?.projectId, trackingProjectId);
+      assert.equal(tracked?.worktreePath, checkout);
+    }).pipe(Effect.scoped),
   );
 });
 
