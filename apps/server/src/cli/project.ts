@@ -372,7 +372,7 @@ const projectAddCommand = Command.make("add", {
   title: Flag.String("title").pipe(Flag.withDescription("Optional project title."), Flag.optional),
   track: Flag.String("track").pipe(
     Flag.withDescription(
-      "A folder outside the path that the project also works in. Repositories inside the path are found on their own. Repeat for more.",
+      "A folder outside the path that the project also works in. Repositories inside the path are found on their own. Repeat for more. On a project the path already has, adds the ones it lacks.",
     ),
     Flag.atLeast(0),
   ),
@@ -406,11 +406,14 @@ const projectAddCommand = Command.make("add", {
           .filter(
             (folder, index, all) => all.findIndex((other) => other.path === folder.path) === index,
           );
-        // Re-adding an archived project's folder restores it, matching the clients.
-        if (existingProject?.archivedAt != null) {
-          const title = Option.isSome(flags.title)
-            ? yield* resolveProjectTitle(workspaceRoot, flags.title.value)
-            : undefined;
+        // Re-adding an archived project's folder restores it, matching the clients. Re-adding an
+        // active one only adds the folders it does not track yet.
+        const archived = existingProject?.archivedAt != null;
+        if (existingProject && (archived || named.length > 0)) {
+          const title =
+            archived && Option.isSome(flags.title)
+              ? yield* resolveProjectTitle(workspaceRoot, flags.title.value)
+              : undefined;
           // An update replaces the whole list of added folders.
           const kept = (existingProject.trackedFolders ?? [])
             .filter((folder) => folder.discovered !== true)
@@ -425,18 +428,20 @@ const projectAddCommand = Command.make("add", {
               max: PROJECT_TRACKED_FOLDERS_MAX,
             });
           }
-          yield* dispatch({
-            type: "project.update",
-            commandId: CommandId.make(yield* projectCommandUuid),
-            projectId: existingProject.id,
-            archived: false,
-            ...(title === undefined ? {} : { title }),
-            ...(added.length === 0 ? {} : { trackedFolders: [...kept, ...added] }),
-          });
-          const unarchived = `Unarchived project ${existingProject.id} (${title ?? existingProject.title}) at ${workspaceRoot}.`;
+          if (archived || added.length > 0) {
+            yield* dispatch({
+              type: "project.update",
+              commandId: CommandId.make(yield* projectCommandUuid),
+              projectId: existingProject.id,
+              ...(archived ? { archived: false } : {}),
+              ...(title === undefined ? {} : { title }),
+              ...(added.length === 0 ? {} : { trackedFolders: [...kept, ...added] }),
+            });
+          }
+          const found = `${archived ? "Unarchived" : "Found"} project ${existingProject.id} (${title ?? existingProject.title}) at ${workspaceRoot}.`;
           return added.length === 0
-            ? unarchived
-            : `${unarchived} It now also covers ${added.length} more ${added.length === 1 ? "folder" : "folders"}.`;
+            ? found
+            : `${found} It now also covers ${added.length} more ${added.length === 1 ? "folder" : "folders"}.`;
         }
         if (existingProject) {
           return yield* new ProjectAlreadyExistsError({

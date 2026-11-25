@@ -232,6 +232,35 @@ it.live("keeps a Git project and its sibling repository side by side", () =>
   ),
 );
 
+it.live("keeps a plain project folder's relative path to a distant repository it chose", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, isLink } = yield* fixture;
+      const work = path.join(tmp, "home/hearth/plugins/agents/projects/work");
+      yield* fileSystem.makeDirectory(work, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(work, "notes.md"), "plan\n");
+      const db = yield* repository("home/dev/db");
+      const web = yield* repository("home/dev/web");
+      state.workspaceRoot = work;
+      state.trackedFolders = tracked(db, web);
+
+      const { taskFolder } = yield* create("feature", [{ path: db }]);
+
+      assert.isFalse(taskFolder.projectIsWorktree);
+      assert.isTrue(yield* isLink(path.join(taskFolder.projectPath, "notes.md")));
+      assert.deepEqual(
+        taskFolder.repositories.map((entry) => entry.repositoryPath),
+        [db],
+      );
+      const checkout = path.join(taskFolder.projectPath, path.relative(work, db));
+      assert.equal(yield* run(checkout, "symbolic-ref", "--short", "HEAD"), "feature");
+      assert.isFalse(
+        yield* fileSystem.exists(path.join(taskFolder.projectPath, path.relative(work, web))),
+      );
+    }),
+  ),
+);
+
 it.effect("finds no common folder for two Windows drives instead of climbing forever", () =>
   Effect.gen(function* () {
     const path = yield* Path.Path;

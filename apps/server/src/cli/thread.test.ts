@@ -26,6 +26,7 @@ import {
 import {
   latestRunError,
   launchModelSelection,
+  launchWorkspaceStrategy,
   readLatestMessages,
   resolveProject,
   threadCommand,
@@ -498,6 +499,27 @@ it.effect("start sends each --option as a typed model option", () =>
       ],
     });
   }),
+);
+
+it.effect("start gives a worktree to each --repo, resolved, and only with --worktree", () =>
+  Effect.gen(function* () {
+    const strategy = yield* launchWorkspaceStrategy({
+      worktree: Option.some("HEAD"),
+      branch: Option.none(),
+      repo: ["/work/db", "relative"],
+    });
+    assert.deepStrictEqual(strategy, {
+      type: "worktree",
+      baseRef: "HEAD",
+      repositories: [{ path: "/work/db" }, { path: `${process.cwd()}/relative` }],
+    });
+    const error = yield* launchWorkspaceStrategy({
+      worktree: Option.none(),
+      branch: Option.none(),
+      repo: ["/work/db"],
+    }).pipe(Effect.flip);
+    assert.strictEqual(error.message, "--repo needs --worktree <base-ref>.");
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("start rejects a repeated --option before reaching the server", () =>

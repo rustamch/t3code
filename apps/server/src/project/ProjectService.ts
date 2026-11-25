@@ -5,6 +5,7 @@ import {
   ProjectId,
   type Project,
   type ProjectCreatePayload,
+  type ProjectSettingsOverrides,
   type ProjectTrackedFolder,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
@@ -126,6 +127,7 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
       "list-threads",
       "delete-thread",
       "dispatch-project-command",
+      "save-project-settings",
     ]),
     projectId: Schema.optional(ProjectId),
     workspaceRoot: Schema.optional(Schema.String),
@@ -562,6 +564,37 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // Once legacy project settings are folded, new threads read these defaults from Settings only.
+  const saveProjectDefaults = Effect.fn("ProjectService.saveProjectDefaults")(function* (
+    input: ProjectUpdateInput,
+  ) {
+    const { projectId, defaultModelSelection, defaultThreadEnvMode } = input;
+    if (defaultModelSelection === undefined && defaultThreadEnvMode === undefined) return;
+    const failed = (cause: unknown) =>
+      new ProjectOperationError({ operation: "save-project-settings", projectId, cause });
+    const { projectSettingsOverrides } = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(failed),
+    );
+    // A null clears the project's own value, so the environment default applies again.
+    const merged = {
+      ...projectSettingsOverrides[projectId],
+      ...(defaultModelSelection === undefined
+        ? {}
+        : { defaultModelSelection: defaultModelSelection ?? undefined }),
+      ...(defaultThreadEnvMode === undefined
+        ? {}
+        : { defaultThreadEnvMode: defaultThreadEnvMode ?? undefined }),
+    };
+    const next = Object.fromEntries(
+      Object.entries(merged).filter(([, value]) => value !== undefined),
+    ) as ProjectSettingsOverrides;
+    yield* serverSettings
+      .updateSettings({
+        projectSettingsOverrides: { [projectId]: Object.keys(next).length === 0 ? null : next },
+      })
+      .pipe(Effect.mapError(failed));
+  });
+
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
     function* (input) {
       const existing = yield* readRow(input.projectId);
@@ -643,6 +676,7 @@ export const make = Effect.gen(function* () {
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
       }
+      yield* saveProjectDefaults(input);
       return yield* readCommitted(input.projectId);
     },
   );

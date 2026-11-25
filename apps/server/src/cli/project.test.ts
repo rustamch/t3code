@@ -261,61 +261,67 @@ const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixt
 });
 
 it.effect.each([
-  { label: "keeps its title", args: [], expectedTitle: undefined, named: false },
+  { label: "keeps its title", args: [], expectedTitle: undefined, named: false, archive: true },
   {
     label: "applies --title",
     args: ["--title", " Back again "],
     expectedTitle: "Back again",
     named: false,
+    archive: true,
   },
-  { label: "adds the --track folders to the ones it had", args: [], named: true },
-])(
-  "adding an archived project's folder again unarchives it and $label",
-  ({ args, expectedTitle, named }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
-      const kept = { path: NodePath.join(baseDir, "..", "cli-kept"), name: "Kept" };
-      const added = { path: NodePath.join(baseDir, "..", "cli-named"), name: "cli-named" };
-      yield* fs.makeDirectory(kept.path);
-      yield* fs.makeDirectory(added.path);
-      yield* withProjectService(baseDir, (projects) =>
-        projects.update({
-          commandId: CommandId.make("project-cli-archive"),
-          projectId: project.id,
-          archived: true,
-          trackedFolders: [kept],
-        }),
-      );
+  { label: "adds the --track folders to the ones it had", args: [], named: true, archive: true },
+  {
+    label: "only adds the --track folders it lacks, when it is active",
+    args: ["--title", "Not this"],
+    expectedTitle: undefined,
+    named: true,
+    archive: false,
+  },
+])("adding a project's folder again: $label", ({ args, expectedTitle, named, archive }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+    const kept = { path: NodePath.join(baseDir, "..", "cli-kept"), name: "Kept" };
+    const added = { path: NodePath.join(baseDir, "..", "cli-named"), name: "cli-named" };
+    yield* fs.makeDirectory(kept.path);
+    yield* fs.makeDirectory(added.path);
+    yield* withProjectService(baseDir, (projects) =>
+      projects.update({
+        commandId: CommandId.make("project-cli-archive"),
+        projectId: project.id,
+        archived: archive,
+        trackedFolders: [kept],
+      }),
+    );
 
-      yield* runCli([
-        "project",
-        "add",
-        workspaceRoot,
-        ...args,
-        ...(named ? ["--track", kept.path, "--track", added.path] : []),
-        "--base-dir",
-        baseDir,
-      ]);
+    yield* runCli([
+      "project",
+      "add",
+      workspaceRoot,
+      ...args,
+      ...(named ? ["--track", kept.path, "--track", added.path] : []),
+      "--base-dir",
+      baseDir,
+    ]);
 
-      const projects = (yield* readProjects(baseDir)).projects;
-      assert.deepEqual(
-        projects.map((entry) => ({
-          id: entry.id,
-          title: entry.title,
-          archivedAt: entry.archivedAt,
-          trackedFolders: entry.trackedFolders,
-        })),
-        [
-          {
-            id: project.id,
-            title: expectedTitle ?? project.title,
-            archivedAt: null,
-            trackedFolders: named ? [kept, added] : [kept],
-          },
-        ],
-      );
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+    const projects = (yield* readProjects(baseDir)).projects;
+    assert.deepEqual(
+      projects.map((entry) => ({
+        id: entry.id,
+        title: entry.title,
+        archivedAt: entry.archivedAt,
+        trackedFolders: entry.trackedFolders,
+      })),
+      [
+        {
+          id: project.id,
+          title: expectedTitle ?? project.title,
+          archivedAt: null,
+          trackedFolders: named ? [kept, added] : [kept],
+        },
+      ],
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );
 
 const makeThreadPersistenceLayer = Effect.fn("ProjectCliTest.makeThreadPersistenceLayer")(

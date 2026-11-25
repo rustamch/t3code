@@ -29,6 +29,7 @@ import * as Repositories from "../../../sourceControl/SourceControlRepositorySer
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import { readyModelSelection } from "../../../provider/readyModelSelection.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
@@ -394,21 +395,24 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         // project's effective defaults, as the composer does. Its mode stays
         // within the ceiling it was approved with.
         const projectDefaults = caller === undefined ? projectSettings : undefined;
+        const defaultProviders = projectDefaults
+          ? yield* ProviderRegistry.ProviderRegistry.pipe(
+              Effect.flatMap((registry) => registry.getProviders),
+            )
+          : [];
         const modelSelection =
           input.modelSelection ??
           launchedModel ??
           caller?.modelSelection ??
           (projectDefaults
-            ? resolveNewThreadModelSelection({
+            ? (resolveNewThreadModelSelection({
                 defaultSelection: projectDefaults.defaultModelSelection,
                 fallbackSelection: projectDefaults.fallbackModelSelection,
-                providers: yield* ProviderRegistry.ProviderRegistry.pipe(
-                  Effect.flatMap((registry) => registry.getProviders),
-                ),
+                providers: defaultProviders,
                 settings: projectDefaults,
                 projectId,
                 now: DateTime.toEpochMillis(yield* DateTime.now),
-              }).selection
+              }).selection ?? readyModelSelection(defaultProviders, projectDefaults, projectId))
             : null) ??
           undefined;
         if (modelSelection === undefined)

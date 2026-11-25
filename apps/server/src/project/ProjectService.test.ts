@@ -282,6 +282,13 @@ it.layer(layerTest)("ProjectService", (it) => {
         autoPull: true,
         projectIcon: { kind: "emoji", emoji: "🦊" },
         faviconPath: "/work/project/custom.svg",
+        defaultModelSelection: modelSelection,
+        defaultThreadEnvMode: "worktree",
+      });
+      const settings = yield* ServerSettings.ServerSettingsService;
+      // New threads read a project's defaults from Settings once legacy settings are folded.
+      assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+        defaultModelSelection: modelSelection,
         defaultThreadEnvMode: "worktree",
       });
       assert.equal(updated.title, "Renamed");
@@ -308,6 +315,15 @@ it.layer(layerTest)("ProjectService", (it) => {
         faviconPath: null,
         defaultThreadEnvMode: null,
       });
+      assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+        defaultModelSelection: modelSelection,
+      });
+      yield* service.update({
+        commandId: CommandId.make("command:project:reset-model"),
+        projectId,
+        defaultModelSelection: null,
+      });
+      assert.isUndefined((yield* settings.getSettings).projectSettingsOverrides[projectId]);
       assert.isFalse(reset.autoPull);
       assert.isNull(reset.projectIcon);
       assert.equal(
@@ -342,7 +358,13 @@ it.layer(layerTest)("ProjectService", (it) => {
       `;
       assert.deepEqual(
         changes.map((change) => change.event_type),
-        ["project.created", "project.meta-updated", "project.meta-updated", "project.deleted"],
+        [
+          "project.created",
+          "project.meta-updated",
+          "project.meta-updated",
+          "project.meta-updated",
+          "project.deleted",
+        ],
       );
     }),
   );

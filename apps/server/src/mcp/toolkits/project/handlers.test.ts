@@ -56,7 +56,7 @@ const clientLaunchHarness = (input: {
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
-  readonly overrideModel?: ModelSelection;
+  readonly overrideModel?: ModelSelection | null;
   readonly overrideScripts?: readonly ProjectScript[];
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
@@ -1012,6 +1012,66 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
     });
     expect(launched[0]?.modelSelection).toEqual(fallbackModel);
   }),
+);
+
+it.effect(
+  "a client launch into a project with no default model starts on the first ready provider",
+  () =>
+    Effect.gen(function* () {
+      const provider = (driver: string, signedIn: boolean): ServerProvider => ({
+        instanceId: ProviderInstanceId.make(driver),
+        driver: ProviderDriverKind.make(driver),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: signedIn ? "authenticated" : "unauthenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: [
+          { slug: `${driver}-first`, name: "First", isCustom: false, capabilities: null },
+          {
+            slug: `${driver}-default`,
+            name: "Default",
+            isCustom: false,
+            isDefault: true,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      });
+      const launchWith = Effect.fn("test.launchWith")(function* (
+        providers: readonly ServerProvider[],
+      ) {
+        const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+        const { projectId, dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          overrideModel: null,
+          providers,
+        });
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        const exit = yield* toolkit
+          .handle("t3_thread_launch", { projectId, title: "Hearth session" })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies), Effect.exit);
+        return { exit, launched };
+      });
+
+      const ready = yield* launchWith([provider("claudeAgent", false), provider("codex", true)]);
+      expect(ready.launched[0]?.modelSelection).toEqual({
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "codex-default",
+      });
+      const none = yield* launchWith([provider("claudeAgent", false)]);
+      expect(none.launched).toEqual([]);
+      expect(String(none.exit)).toContain("Pass modelSelection");
+    }),
 );
 
 it.effect("creating a project through MCP refuses a model default instead of dropping it", () =>

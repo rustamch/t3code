@@ -760,21 +760,29 @@ export const titleFromMessage = (message: string) => {
   return `${firstLine.slice(0, end).trimEnd()}…`;
 };
 
-const launchWorkspaceStrategy = (input: {
+export const launchWorkspaceStrategy = (input: {
   readonly worktree: Option.Option<string>;
   readonly branch: Option.Option<string>;
+  readonly repo: ReadonlyArray<string>;
 }) =>
   Option.match(input.worktree, {
     onNone: () =>
-      Option.isSome(input.branch)
-        ? Effect.fail(new ThreadUsageError({ detail: "--branch needs --worktree <base-ref>." }))
+      Option.isSome(input.branch) || input.repo.length > 0
+        ? Effect.fail(
+            new ThreadUsageError({
+              detail: `${Option.isSome(input.branch) ? "--branch" : "--repo"} needs --worktree <base-ref>.`,
+            }),
+          )
         : Effect.void,
     onSome: (baseRef) =>
-      Effect.succeed({
+      Effect.map(Path.Path, (path) => ({
         type: "worktree" as const,
         baseRef,
         ...Option.match(input.branch, { onNone: () => ({}), onSome: (branch) => ({ branch }) }),
-      }),
+        ...(input.repo.length === 0
+          ? {}
+          : { repositories: input.repo.map((repo) => ({ path: path.resolve(repo) })) }),
+      })),
   });
 
 /**
@@ -934,6 +942,12 @@ const threadStartCommand = Command.make("start", {
   branch: Flag.String("branch").pipe(
     Flag.withDescription("Branch name for the new worktree."),
     Flag.optional,
+  ),
+  repo: Flag.String("repo").pipe(
+    Flag.withDescription(
+      "A Git folder the project tracks that gets a worktree. Repeat for more. Defaults to all of them. Needs --worktree.",
+    ),
+    Flag.atLeast(0),
   ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,

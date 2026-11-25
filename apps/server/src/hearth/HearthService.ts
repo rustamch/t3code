@@ -29,6 +29,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { readyModelSelection } from "../provider/readyModelSelection.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { hearthCentralInstructions } from "./hearthInstructions.ts";
 
@@ -84,6 +85,33 @@ const optionalEnv = Effect.fn("HearthService.optionalEnv")(
   },
   Effect.orElseSucceed(() => undefined),
 );
+
+interface TrackedFolder {
+  readonly path: string;
+  readonly name: string;
+}
+
+/**
+ * What a sync does for one Hearth project: its own T3 project, never a repository's, and every
+ * checkout it names tracked there. One the owner removed stays removed.
+ */
+export const managedProjectChange = (input: {
+  readonly existing: { readonly trackedFolders?: ReadonlyArray<TrackedFolder> | undefined } | null;
+  readonly removedByOwner: boolean;
+  readonly checkouts: ReadonlyArray<TrackedFolder>;
+}):
+  | { readonly type: "none" }
+  | { readonly type: "create"; readonly trackedFolders: ReadonlyArray<TrackedFolder> }
+  | { readonly type: "track"; readonly trackFolders: ReadonlyArray<TrackedFolder> } => {
+  if (input.existing === null) {
+    return input.removedByOwner
+      ? { type: "none" }
+      : { type: "create", trackedFolders: input.checkouts };
+  }
+  const known = new Set((input.existing.trackedFolders ?? []).map((folder) => folder.path));
+  const missing = input.checkouts.filter((folder) => !known.has(folder.path));
+  return missing.length === 0 ? { type: "none" } : { type: "track", trackFolders: missing };
+};
 
 /** `t3:<thread id>`, the only coordinator this app can open. */
 export const threadOfRef = (ref: string | null): ThreadId | null =>
@@ -161,18 +189,23 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  // Which Hearth projects already got a T3 project, so one the owner removes stays removed.
-  const syncedFile = path.join(config.baseDir, "hearth", "synced-projects.json");
+  // Which Hearth projects already got a T3 project, so one the owner removes stays removed. The
+  // earlier file also lists projects that were folded into a repository's project.
+  const syncedFile = path.join(config.baseDir, "hearth", "managed-projects.json");
+  const legacySyncedFile = path.join(config.baseDir, "hearth", "synced-projects.json");
   const legacyRandomMarker = path.join(config.baseDir, "hearth", "random-project-created");
 
+  const readIds = (file: string) =>
+    fileSystem.readFileString(file).pipe(
+      Effect.map((text) => Option.getOrElse(decodeSynced(text), () => [] as ReadonlyArray<string>)),
+      Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+    );
+
   const readSynced = Effect.gen(function* () {
-    const text = yield* fileSystem
-      .readFileString(syncedFile)
-      .pipe(Effect.orElseSucceed(() => "[]"));
-    const ids = new Set(Option.getOrElse(decodeSynced(text), () => [] as ReadonlyArray<string>));
-    const legacy = yield* fileSystem
-      .exists(legacyRandomMarker)
-      .pipe(Effect.orElseSucceed(() => false));
+    const ids = new Set(yield* readIds(syncedFile));
+    const legacy =
+      (yield* readIds(legacySyncedFile)).includes(RANDOM_PROJECT_ID) ||
+      (yield* fileSystem.exists(legacyRandomMarker).pipe(Effect.orElseSucceed(() => false)));
     if (legacy) ids.add(RANDOM_PROJECT_ID);
     return ids;
   });
@@ -183,24 +216,25 @@ export const make = Effect.gen(function* () {
   const expandHome = (value: string) =>
     value.startsWith("~/") ? path.join(home, value.slice(2)) : value;
 
-  const registerRoot = Effect.fn("HearthService.registerRoot")(function* (
+  const isFolder = (candidate: string) =>
+    fileSystem.stat(candidate).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const registerProject = Effect.fn("HearthService.registerProject")(function* (
     workspaceRoot: string,
     title: string,
+    trackedFolders: ReadonlyArray<TrackedFolder>,
   ) {
     const id = yield* uuid;
-    const bootstrapped = yield* projects
-      .bootstrap({
-        commandId: CommandId.make(`hearth-project:${id}`),
-        projectId: ProjectId.make(id),
-        title,
-        workspaceRoot,
-      })
-      .pipe(
-        Effect.catchTags({
-          ProjectConflictError: (conflict) =>
-            Effect.succeed({ project: { id: conflict.conflictingProjectId } }),
-        }),
-      );
+    const bootstrapped = yield* projects.bootstrap({
+      commandId: CommandId.make(`hearth-project:${id}`),
+      projectId: ProjectId.make(id),
+      title,
+      workspaceRoot,
+      ...(trackedFolders.length === 0 ? {} : { trackedFolders }),
+    });
     // Pinned folders stay in the sidebar with no threads; the owner can unpin one.
     yield* projects.update({
       commandId: CommandId.make(`hearth-project-pin:${id}`),
@@ -228,27 +262,33 @@ export const make = Effect.gen(function* () {
     }
     let changed = false;
     for (const project of current.projects) {
-      if (synced.has(project.id) || project.status === "done" || project.status === "dropped") {
-        continue;
-      }
-      const paths = project.paths.map(expandHome);
-      if (paths.length === 0) {
-        const root = managedRoot(project.id);
+      if (project.status === "done" || project.status === "dropped") continue;
+      const root = managedRoot(project.id);
+      // A checkout that is not on this machine is tracked once it is, on a later sync.
+      const present = yield* Effect.filter([...new Set(project.paths.map(expandHome))], isFolder);
+      const existing = Option.getOrNull(yield* projects.getByWorkspaceRoot(root));
+      const change = managedProjectChange({
+        existing,
+        removedByOwner: synced.has(project.id),
+        checkouts: present.map((folder) => ({
+          path: folder,
+          name: path.basename(folder) || folder,
+        })),
+      });
+      if (change.type === "create") {
         yield* fileSystem.makeDirectory(root, { recursive: true });
-        yield* registerRoot(root, project.title);
-      } else {
-        const present = yield* Effect.filter(paths, (candidate) => fileSystem.exists(candidate));
-        // A checkout that is not on this machine is retried on a later sync.
-        if (present.length !== paths.length) continue;
-        for (const root of present) {
-          yield* registerRoot(
-            root,
-            paths.length === 1 ? project.title : `${project.title} (${path.basename(root)})`,
-          );
-        }
+        yield* registerProject(root, project.title, change.trackedFolders);
+      } else if (change.type === "track" && existing !== null) {
+        yield* projects.update({
+          commandId: CommandId.make(`hearth-project-track:${yield* uuid}`),
+          projectId: existing.id,
+          trackFolders: change.trackFolders,
+        });
       }
-      synced.add(project.id);
-      changed = true;
+      if (!synced.has(project.id)) {
+        synced.add(project.id);
+        changed = true;
+      }
     }
     if (changed) {
       yield* fileSystem.makeDirectory(path.dirname(syncedFile), { recursive: true });
@@ -347,22 +387,11 @@ export const make = Effect.gen(function* () {
         runtimeMode: current.defaultRuntimeMode,
       };
     }
-    const available = yield* providers.getProviders;
-    const provider = available.find(
-      (item) =>
-        item.enabled &&
-        item.installed &&
-        item.auth.status !== "unauthenticated" &&
-        item.models.length > 0,
-    );
-    const model = provider?.models[0];
-    if (provider === undefined || model === undefined) {
+    const modelSelection = readyModelSelection(yield* providers.getProviders, current, null);
+    if (modelSelection === null) {
       return yield* failure("Set up a provider in Settings before opening Keeper.");
     }
-    return {
-      modelSelection: { instanceId: provider.instanceId, model: model.slug },
-      runtimeMode: current.defaultRuntimeMode,
-    };
+    return { modelSelection, runtimeMode: current.defaultRuntimeMode };
   });
 
   // A stable id, so a retry after a failed step reuses the thread it already made.
