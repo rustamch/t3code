@@ -217,6 +217,11 @@ function HearthProjectCard({
                   </button>
                 )}
                 <span className="flex shrink-0 items-center gap-1">
+                  {agent.model ? (
+                    <span className="text-muted-foreground text-xs">
+                      {agent.model.split("/").at(-1)}
+                    </span>
+                  ) : null}
                   {agent.role === "lead" ? <Badge variant="info">{gt("Lead")}</Badge> : null}
                   <Badge variant={agent.status === "blocked" ? "warning" : "secondary"}>
                     {agent.status}

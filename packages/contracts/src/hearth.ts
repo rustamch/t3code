@@ -27,6 +27,8 @@ export const HearthAgent = Schema.Struct({
   launched_at: Schema.String,
   path: Schema.String,
   role: NullableString,
+  // Absent from older hearths, and null for sessions launched before it was recorded.
+  model: Schema.optionalKey(NullableString),
 });
 export type HearthAgent = typeof HearthAgent.Type;
 
