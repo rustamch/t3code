@@ -48,11 +48,14 @@ import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   HearthError,
+  HearthArchiveProjectInput,
   HearthKeeperPrompt,
+  HearthOwnerNote,
   HearthLaunchInput,
   HearthOpenLeadInput,
   HearthOverviewResult,
   HearthSaveKeeperPromptInput,
+  HearthSaveOwnerNoteInput,
   HearthThreadResult,
 } from "./hearth.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
@@ -645,6 +648,9 @@ export const WS_METHODS = {
   hearthReadKeeperPrompt: "hearth.readKeeperPrompt",
   hearthSaveKeeperPrompt: "hearth.saveKeeperPrompt",
   hearthOpenLead: "hearth.openLead",
+  hearthReadOwnerNote: "hearth.readOwnerNote",
+  hearthSaveOwnerNote: "hearth.saveOwnerNote",
+  hearthArchiveProject: "hearth.archiveProject",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2425,6 +2431,24 @@ const WsHearthOpenLeadRpc = Rpc.make(WS_METHODS.hearthOpenLead, {
   error: Schema.Union([HearthError, EnvironmentAuthorizationError]),
 });
 
+const WsHearthReadOwnerNoteRpc = Rpc.make(WS_METHODS.hearthReadOwnerNote, {
+  payload: Schema.Struct({}),
+  success: HearthOwnerNote,
+  error: Schema.Union([HearthError, EnvironmentAuthorizationError]),
+});
+
+const WsHearthSaveOwnerNoteRpc = Rpc.make(WS_METHODS.hearthSaveOwnerNote, {
+  payload: HearthSaveOwnerNoteInput,
+  success: HearthOwnerNote,
+  error: Schema.Union([HearthError, EnvironmentAuthorizationError]),
+});
+
+const WsHearthArchiveProjectRpc = Rpc.make(WS_METHODS.hearthArchiveProject, {
+  payload: HearthArchiveProjectInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([HearthError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -2543,6 +2567,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsHearthRestartKeeperRpc,
   WsHearthReadKeeperPromptRpc,
   WsHearthSaveKeeperPromptRpc,
+  WsHearthReadOwnerNoteRpc,
+  WsHearthSaveOwnerNoteRpc,
+  WsHearthArchiveProjectRpc,
   WsHearthOpenLeadRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,

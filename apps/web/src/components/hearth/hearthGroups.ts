@@ -13,13 +13,22 @@ export interface HearthProjectGroup {
 }
 
 export const RANDOM_PROJECT_ID = "random";
+export const ARCHIVED_STATUS = "archived";
+
+export const isArchived = (group: HearthProjectGroup) => group.project?.status === ARCHIVED_STATUS;
 
 const OPEN_STATUS = new Set(["launched", "working", "blocked"]);
 
 export const isOpenAgent = (agent: HearthAgent) => OPEN_STATUS.has(agent.status);
 
-/** Every project once, active work first, plus any id only a session or inbox item names. */
-export function groupHearthOverview(overview: HearthOverview): ReadonlyArray<HearthProjectGroup> {
+/**
+ * Every project once, active work first, plus any id only a session or inbox item names.
+ * Archived projects, and their old sessions, show only when asked for, last.
+ */
+export function groupHearthOverview(
+  overview: HearthOverview,
+  options: { readonly showArchived: boolean } = { showArchived: false },
+): ReadonlyArray<HearthProjectGroup> {
   const ids = new Set(overview.projects.map((project) => project.id));
   for (const agent of overview.agents) ids.add(agent.project);
   for (const item of overview.inbox) if (item.project !== null) ids.add(item.project);
@@ -30,16 +39,20 @@ export function groupHearthOverview(overview: HearthOverview): ReadonlyArray<Hea
     inbox: overview.inbox.filter((item) => item.project === id),
   }));
   const rank = (group: HearthProjectGroup) =>
-    group.id === RANDOM_PROJECT_ID
-      ? -1
-      : group.inbox.length > 0
-        ? 0
-        : group.agents.some(isOpenAgent)
-          ? 1
-          : group.project?.status === "active"
-            ? 2
-            : 3;
-  return groups.toSorted((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+    isArchived(group)
+      ? 4
+      : group.id === RANDOM_PROJECT_ID
+        ? -1
+        : group.inbox.length > 0
+          ? 0
+          : group.agents.some(isOpenAgent)
+            ? 1
+            : group.project?.status === "active"
+              ? 2
+              : 3;
+  return groups
+    .filter((group) => options.showArchived || !isArchived(group))
+    .toSorted((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
 }
 
 /** A session title from a one-line task. */

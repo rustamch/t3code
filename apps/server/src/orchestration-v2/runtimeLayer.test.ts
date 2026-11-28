@@ -12839,6 +12839,41 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
       );
       assert.equal(tracked?.projectId, trackingProjectId);
       assert.equal(tracked?.worktreePath, checkout);
+
+      // A worktree elsewhere moves when the caller names the tracked repository it belongs to.
+      const worktreeThreadId = ThreadId.make("runtime-layer-adopt-worktree");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-adopt-worktree-create"),
+        threadId: worktreeThreadId,
+        projectId: otherProjectId,
+        title: "Worktree work",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feature",
+        worktreePath: "/tmp/runtime-layer-adopt-worktrees/feature",
+      });
+      const adoptWith = (repository: string, suffix: string) =>
+        orchestrator.dispatch({
+          type: "thread.project.adopt-folder",
+          commandId: CommandId.make(`${worktreeThreadId}-adopt-${suffix}`),
+          threadId: worktreeThreadId,
+          projectId: trackingProjectId,
+          repository,
+        });
+      const untracked = yield* adoptWith("/tmp/runtime-layer-adopt-elsewhere", "untracked").pipe(
+        Effect.flip,
+      );
+      assert.include(String(untracked.cause), "or a folder that project tracks");
+      yield* adoptWith(checkout, "repository");
+      const fromWorktree = (yield* orchestrator.getShellSnapshot()).threads.find(
+        (thread) => thread.id === worktreeThreadId,
+      );
+      assert.equal(fromWorktree?.projectId, trackingProjectId);
+      assert.equal(fromWorktree?.worktreePath, "/tmp/runtime-layer-adopt-worktrees/feature");
     }).pipe(Effect.scoped),
   );
 });

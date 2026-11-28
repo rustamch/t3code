@@ -34,11 +34,12 @@ describe("groupHearthOverview", () => {
       coordinator: null,
       projects: [
         project("idle"),
+        project("old", "archived"),
         project("paused", "paused"),
         project("random"),
         project("waiting"),
       ],
-      agents: [agent("running", "working")],
+      agents: [agent("running", "working"), agent("old", "done")],
       inbox: [
         {
           kind: "action",
@@ -61,6 +62,15 @@ describe("groupHearthOverview", () => {
       "paused",
     ]);
     expect(groups[2]?.project).toBeNull();
+    // An archived project shows, last, only when asked for, even though a session names it.
+    expect(groupHearthOverview(overview, { showArchived: true }).map((group) => group.id)).toEqual([
+      "random",
+      "waiting",
+      "running",
+      "idle",
+      "paused",
+      "old",
+    ]);
   });
 
   it("titles a quick launch from its first line, within the limit", () => {

@@ -114,13 +114,14 @@ const ProjectDeleteTool = Tool.make("t3_project_delete", {
 const ThreadMoveTool = Tool.make("t3_thread_move", {
   ...shared,
   description:
-    "Move a finished thread to another project. Its folder must be that project's folder or one the project tracks; the thread keeps working there.",
+    "Move a finished thread to another project. Its folder must be that project's folder, one it tracks, or a worktree of one; the thread keeps working there.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: ThreadId,
     projectId: ProjectId,
   }),
   success: Schema.Struct({ threadId: ThreadId, projectId: ProjectId }),
+  dependencies: [...shared.dependencies, GitVcsDriver.GitVcsDriver, FileSystem.FileSystem],
 }).annotate(Tool.Destructive, false);
 const ProjectCloneTool = Tool.make("t3_project_clone", {
   ...shared,

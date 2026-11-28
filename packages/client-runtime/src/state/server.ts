@@ -1700,6 +1700,24 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:hearth:save-keeper-prompt",
       tag: WS_METHODS.hearthSaveKeeperPrompt,
     }),
+    hearthReadOwnerNote: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:hearth:read-owner-note",
+      tag: WS_METHODS.hearthReadOwnerNote,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    hearthSaveOwnerNote: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:hearth:save-owner-note",
+      tag: WS_METHODS.hearthSaveOwnerNote,
+    }),
+    hearthArchiveProject: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:hearth:archive-project",
+      tag: WS_METHODS.hearthArchiveProject,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.project]),
+      },
+    }),
     hearthOpenLead: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:hearth:open-lead",
       tag: WS_METHODS.hearthOpenLead,

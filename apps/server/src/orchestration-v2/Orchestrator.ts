@@ -5926,7 +5926,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const atRoot = cwd === target.value.workspaceRoot;
     const inTrackedFolder =
       cwd !== undefined &&
-      target.value.trackedFolders.some((folder) => isWithinRoot(path, cwd, folder.path));
+      target.value.trackedFolders.some(
+        (folder) =>
+          isWithinRoot(path, cwd, folder.path) ||
+          (command.repository !== undefined && folder.path === command.repository),
+      );
     if (!atRoot && !inTrackedFolder) {
       return yield* reject(
         `does not work in ${target.value.workspaceRoot} or a folder that project tracks.`,

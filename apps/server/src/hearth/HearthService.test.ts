@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { hearthFailure, managedProjectChange, threadOfRef } from "./HearthService.ts";
+import { hearthCentralInstructions } from "./hearthInstructions.ts";
 
 describe("hearthFailure", () => {
   it("keeps the reason and drops the brief Hearth quotes before it", () => {
@@ -52,6 +53,23 @@ describe("managedProjectChange", () => {
       {
         type: "none",
       },
+    );
+  });
+});
+
+describe("hearthCentralInstructions", () => {
+  const base = { bin: "/bin/hearth", store: "/h/store.sqlite", t3Home: "/t3", prompt: "" };
+
+  it("carries the owner's note without its frontmatter, and nothing when there is none", () => {
+    const text = hearthCentralInstructions({
+      ...base,
+      owner: { path: "people/alex.md", text: "---\nname: alex\n---\n\nOne path per concern.\n" },
+    });
+    expect(text).toContain("From the hearth note `people/alex.md`");
+    expect(text).toContain("One path per concern.");
+    expect(text).not.toContain("name: alex");
+    expect(hearthCentralInstructions({ ...base, owner: null })).not.toContain(
+      "How the owner wants work done",
     );
   });
 });

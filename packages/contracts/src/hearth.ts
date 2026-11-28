@@ -85,6 +85,23 @@ export const HearthSaveKeeperPromptInput = Schema.Struct({
 });
 export type HearthSaveKeeperPromptInput = typeof HearthSaveKeeperPromptInput.Type;
 
+/** The owner's person note, which every brief carries. A null version means it has no note yet. */
+export const HearthOwnerNote = Schema.Struct({
+  path: Schema.String,
+  text: Schema.String,
+  version: Schema.NullOr(Schema.Number),
+});
+export type HearthOwnerNote = typeof HearthOwnerNote.Type;
+
+export const HearthSaveOwnerNoteInput = HearthSaveKeeperPromptInput;
+export type HearthSaveOwnerNoteInput = typeof HearthSaveOwnerNoteInput.Type;
+
+export const HearthArchiveProjectInput = Schema.Struct({
+  project: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  archived: Schema.Boolean,
+});
+export type HearthArchiveProjectInput = typeof HearthArchiveProjectInput.Type;
+
 export const HearthThreadResult = Schema.Struct({ threadId: ThreadId });
 export type HearthThreadResult = typeof HearthThreadResult.Type;
 

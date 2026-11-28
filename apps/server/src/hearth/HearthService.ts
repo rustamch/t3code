@@ -3,9 +3,12 @@ import {
   HearthError,
   HearthOverview,
   HearthKeeperPrompt,
+  HearthOwnerNote,
+  type HearthArchiveProjectInput,
   type HearthLaunchInput,
   type HearthOpenLeadInput,
   type HearthSaveKeeperPromptInput,
+  type HearthSaveOwnerNoteInput,
   type HearthOverview as HearthOverviewDocument,
   type HearthOverviewResult,
   ProjectId,
@@ -35,6 +38,7 @@ import { hearthCentralInstructions } from "./hearthInstructions.ts";
 
 const decodeOverview = Schema.decodeUnknownEffect(Schema.fromJsonString(HearthOverview));
 const decodeKeeperPrompt = Schema.decodeUnknownEffect(Schema.fromJsonString(HearthKeeperPrompt));
+const decodeOwnerNote = Schema.decodeUnknownEffect(Schema.fromJsonString(HearthOwnerNote));
 const decodeSynced = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeSynced = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeLaunched = Schema.decodeUnknownEffect(
@@ -183,7 +187,8 @@ export const make = Effect.gen(function* () {
   const readOverview = Effect.gen(function* () {
     const exists = yield* fileSystem.exists(store).pipe(Effect.orElseSucceed(() => false));
     if (!exists) return yield* failure(`No Hearth store at ${store}.`);
-    const output = yield* run(["agents", "overview", "--store", store], READ_TIMEOUT);
+    // Archived projects are kept so the page can show them on request; sync skips them.
+    const output = yield* run(["agents", "overview", "--archived", "--store", store], READ_TIMEOUT);
     return yield* decodeOverview(output).pipe(
       Effect.mapError(() => failure("This version of hearth printed an unknown overview.")),
     );
@@ -262,7 +267,7 @@ export const make = Effect.gen(function* () {
     }
     let changed = false;
     for (const project of current.projects) {
-      if (project.status === "done" || project.status === "dropped") continue;
+      if (["done", "dropped", "archived"].includes(project.status ?? "")) continue;
       const root = managedRoot(project.id);
       // A checkout that is not on this machine is tracked once it is, on a later sync.
       const present = yield* Effect.filter([...new Set(project.paths.map(expandHome))], isFolder);
@@ -339,15 +344,26 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  const readOwnerNote = run(["agents", "owner", "--store", store], READ_TIMEOUT).pipe(
+    Effect.flatMap((output) =>
+      decodeOwnerNote(output).pipe(
+        Effect.mapError(() => failure("This version of hearth printed an unknown owner note.")),
+      ),
+    ),
+  );
+
   const writeKeeperFiles = Effect.fn("HearthService.writeKeeperFiles")(function* (
     workspaceRoot: string,
   ) {
     const prompt = yield* readKeeperPrompt;
+    // A hearth with no owner note, or one too old to print it, still gets a Keeper.
+    const owner = yield* readOwnerNote.pipe(Effect.orElseSucceed(() => null));
     const instructions = hearthCentralInstructions({
       bin: yield* bin,
       store,
       t3Home: config.baseDir,
       prompt: prompt.text,
+      owner: owner === null || owner.version === null ? null : owner,
     });
     yield* Effect.all([
       fileSystem.makeDirectory(workspaceRoot, { recursive: true }),
@@ -517,6 +533,54 @@ export const make = Effect.gen(function* () {
     return yield* readKeeperPrompt;
   });
 
+  const saveOwnerNote = Effect.fn("HearthService.saveOwnerNote")(function* (
+    input: HearthSaveOwnerNoteInput,
+  ) {
+    const { path: notePath } = yield* readOwnerNote;
+    yield* run(
+      [
+        "write",
+        notePath,
+        "--store",
+        store,
+        ...(input.version === null ? [] : ["--expect", String(input.version)]),
+      ],
+      READ_TIMEOUT,
+      input.text,
+    );
+    yield* writeKeeperFiles(path.join(config.baseDir, "hearth", "central"));
+    return yield* readOwnerNote;
+  });
+
+  /** Hearth refuses while a session is open; the T3 project follows, keeping its threads. */
+  const archiveProject = Effect.fn("HearthService.archiveProject")(function* (
+    input: HearthArchiveProjectInput,
+  ) {
+    yield* run(
+      [
+        "agents",
+        input.archived ? "archive" : "unarchive",
+        "--store",
+        store,
+        `--project=${input.project}`,
+      ],
+      READ_TIMEOUT,
+    );
+    const existing = yield* projects
+      .getByWorkspaceRoot(managedRoot(input.project))
+      .pipe(Effect.mapError(() => failure("Could not read the project's T3 project.")));
+    if (Option.isSome(existing)) {
+      yield* projects
+        .update({
+          commandId: CommandId.make(`hearth-project-archive:${yield* uuid}`),
+          projectId: existing.value.id,
+          archived: input.archived,
+        })
+        .pipe(Effect.mapError(() => failure("Could not update the project's T3 project.")));
+    }
+    return {};
+  });
+
   const openLead = Effect.fn("HearthService.openLead")(function* (input: HearthOpenLeadInput) {
     const current = yield* readOverview;
     const project = current.projects.find((item) => item.id === input.project);
@@ -566,5 +630,8 @@ export const make = Effect.gen(function* () {
     saveKeeperPrompt,
     openLead,
     launch,
+    readOwnerNote,
+    saveOwnerNote,
+    archiveProject,
   } as const;
 });

@@ -1,13 +1,22 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, HearthKeeperPrompt, HearthOverview } from "@t3tools/contracts";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import type {
+  EnvironmentId,
+  HearthKeeperPrompt,
+  HearthOverview,
+  HearthOwnerNote,
+} from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
   FlameIcon,
   MessageSquareIcon,
   PencilIcon,
   PlusIcon,
   RotateCcwIcon,
+  UserIcon,
   UsersIcon,
 } from "lucide-react";
 import { T, useGT } from "gt-react";
@@ -24,8 +33,10 @@ import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import {
+  ARCHIVED_STATUS,
   groupHearthOverview,
   hearthThreadId,
+  isArchived,
   isOpenAgent,
   quickLaunchTitle,
   RANDOM_PROJECT_ID,
@@ -73,6 +84,31 @@ function HearthProjectCard({
     setError(failureMessage(result, gt("Could not open the lead.")));
   };
   const isRandom = group.id === RANDOM_PROJECT_ID;
+  const archived = isArchived(group);
+  const archiveProject = useAtomCommand(serverEnvironment.hearthArchiveProject, {
+    reportFailure: false,
+  });
+  const handleArchive = async () => {
+    const api = readLocalApi();
+    if (!archived && api) {
+      const confirmed = await api.dialogs.confirm(
+        gt(
+          "Archive this project? Its note, sessions and threads are kept, and you can unarchive it.",
+        ),
+      );
+      if (!confirmed) return;
+    }
+    setLeadBusy(true);
+    setError(null);
+    const result = await archiveProject({
+      environmentId,
+      input: { project: group.id, archived: !archived },
+    });
+    setLeadBusy(false);
+    if (result._tag === "Failure") {
+      setError(failureMessage(result, gt("Could not change the project.")));
+    }
+  };
 
   const quickLaunch = async (event: FormEvent) => {
     event.preventDefault();
@@ -131,6 +167,17 @@ function HearthProjectCard({
           {group.project === null || isRandom ? null : (
             <Button
               size="xs"
+              variant="ghost"
+              disabled={leadBusy}
+              onClick={() => void handleArchive()}
+            >
+              {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
+              {archived ? gt("Unarchive") : gt("Archive")}
+            </Button>
+          )}
+          {group.project === null || isRandom || archived ? null : (
+            <Button
+              size="xs"
               variant="outline"
               disabled={leadBusy}
               onClick={() => void handleLead()}
@@ -139,7 +186,7 @@ function HearthProjectCard({
               {group.project.lead === null ? gt("Start lead") : gt("Open lead")}
             </Button>
           )}
-          {isRandom ? null : (
+          {isRandom || archived ? null : (
             <Button size="xs" variant="outline" onClick={() => setStarting((value) => !value)}>
               <PlusIcon />
               <T>Start work</T>
@@ -227,52 +274,63 @@ function HearthProjectCard({
   );
 }
 
-function KeeperPromptForm({
-  environmentId,
-  prompt,
+interface HearthNote {
+  readonly text: string;
+  readonly version: number | null;
+}
+
+interface HearthNoteCopy {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  readonly placeholder: string;
+  readonly failure: string;
+}
+
+/** One editor for the notes the owner writes from here: Keeper's prompt and their own note. */
+function HearthNoteForm<Note extends HearthNote, E>({
+  copy,
+  note,
+  save,
   onSaved,
   onRestart,
   onClose,
 }: {
-  environmentId: EnvironmentId;
-  prompt: HearthKeeperPrompt;
-  onSaved: (prompt: HearthKeeperPrompt) => void;
-  onRestart: () => Promise<void>;
+  copy: HearthNoteCopy;
+  note: Note;
+  save: (input: { text: string; version: number | null }) => Promise<AtomCommandResult<Note, E>>;
+  onSaved: (note: Note) => void;
+  onRestart?: () => Promise<void>;
   onClose: () => void;
 }) {
   const gt = useGT();
-  const save = useAtomCommand(serverEnvironment.hearthSaveKeeperPrompt, { reportFailure: false });
-  const [text, setText] = useState(prompt.text);
+  const [text, setText] = useState(note.text);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const changed = text !== prompt.text;
+  const changed = text !== note.text;
   const persist = async () => {
     setBusy(true);
     setError(null);
-    const result = await save({ environmentId, input: { text, version: prompt.version } });
+    const result = await save({ text, version: note.version });
     setBusy(false);
     if (result._tag === "Success") {
       onSaved(result.value);
       return true;
     }
-    setError(failureMessage(result, gt("Could not save the prompt.")));
+    setError(failureMessage(result, copy.failure));
     return false;
   };
   return (
     <div className="mt-4 space-y-2 border-border border-t pt-4">
-      <label className="block font-medium text-sm" htmlFor="keeper-prompt">
-        <T>Keeper prompt</T>
+      <label className="block font-medium text-sm" htmlFor={copy.id}>
+        {copy.label}
       </label>
-      <p className="text-muted-foreground text-xs">
-        <T>
-          Keeper follows this in every conversation. A running Keeper picks it up when restarted.
-        </T>
-      </p>
+      <p className="text-muted-foreground text-xs">{copy.description}</p>
       <Textarea
-        id="keeper-prompt"
+        id={copy.id}
         rows={8}
         value={text}
-        placeholder={gt("How should Keeper work with you?")}
+        placeholder={copy.placeholder}
         onChange={(event) => setText(event.target.value)}
       />
       {error ? <p className="text-destructive-foreground text-xs">{error}</p> : null}
@@ -280,16 +338,18 @@ function KeeperPromptForm({
         <Button size="sm" disabled={busy || !changed} onClick={() => void persist()}>
           {gt("Save")}
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || !changed}
-          onClick={() => {
-            void persist().then((saved) => (saved ? onRestart() : undefined));
-          }}
-        >
-          {gt("Save and restart")}
-        </Button>
+        {onRestart === undefined ? null : (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || !changed}
+            onClick={() => {
+              void persist().then((saved) => (saved ? onRestart() : undefined));
+            }}
+          >
+            {gt("Save and restart")}
+          </Button>
+        )}
         <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>
           {gt("Close")}
         </Button>
@@ -311,6 +371,7 @@ function KeeperPromptEditor({
   const result = useAtomValue(
     serverEnvironment.hearthReadKeeperPrompt({ environmentId, input: {} }),
   );
+  const save = useAtomCommand(serverEnvironment.hearthSaveKeeperPrompt, { reportFailure: false });
   const [saved, setSaved] = useState<HearthKeeperPrompt | null>(null);
   const prompt = saved ?? AsyncResult.getOrElse(result, () => null);
   if (prompt === null) {
@@ -321,12 +382,62 @@ function KeeperPromptEditor({
     );
   }
   return (
-    <KeeperPromptForm
+    <HearthNoteForm
       key={String(prompt.version)}
-      environmentId={environmentId}
-      prompt={prompt}
+      copy={{
+        id: "keeper-prompt",
+        label: gt("Keeper prompt"),
+        description: gt(
+          "Keeper follows this in every conversation. A running Keeper picks it up when restarted.",
+        ),
+        placeholder: gt("How should Keeper work with you?"),
+        failure: gt("Could not save the prompt."),
+      }}
+      note={prompt}
+      save={(input) => save({ environmentId, input })}
       onSaved={setSaved}
       onRestart={onRestart}
+      onClose={onClose}
+    />
+  );
+}
+
+function OwnerNoteEditor({
+  environmentId,
+  onClose,
+}: {
+  environmentId: EnvironmentId;
+  onClose: () => void;
+}) {
+  const gt = useGT();
+  const result = useAtomValue(serverEnvironment.hearthReadOwnerNote({ environmentId, input: {} }));
+  const save = useAtomCommand(serverEnvironment.hearthSaveOwnerNote, { reportFailure: false });
+  const [saved, setSaved] = useState<HearthOwnerNote | null>(null);
+  const note = saved ?? AsyncResult.getOrElse(result, () => null);
+  if (note === null) {
+    return (
+      <p className="mt-4 text-muted-foreground text-sm">
+        {AsyncResult.isFailure(result)
+          ? gt("Could not load your preferences.")
+          : gt("Loading your preferences…")}
+      </p>
+    );
+  }
+  return (
+    <HearthNoteForm
+      key={String(note.version)}
+      copy={{
+        id: "owner-note",
+        label: gt("Your preferences ({path})", { path: note.path }),
+        description: gt(
+          "Every session's brief carries this note, and Keeper reads it before drafting briefs. Sessions launched after you save get the new text.",
+        ),
+        placeholder: gt("How should work be done in every project?"),
+        failure: gt("Could not save your preferences."),
+      }}
+      note={note}
+      save={(input) => save({ environmentId, input })}
+      onSaved={setSaved}
       onClose={onClose}
     />
   );
@@ -401,6 +512,8 @@ function HearthContent({ environmentId }: { environmentId: EnvironmentId }) {
   });
   const search = useSearch({ from: "/_chat/hearth" });
   const [editingPrompt, setEditingPrompt] = useState(search.prompt === true);
+  const [editingOwner, setEditingOwner] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const openThread = (target: EnvironmentId, threadId: string) => {
@@ -452,7 +565,10 @@ function HearthContent({ environmentId }: { environmentId: EnvironmentId }) {
       </div>
     );
   }
-  const groups = groupHearthOverview(value.overview);
+  const groups = groupHearthOverview(value.overview, { showArchived });
+  const archivedCount = value.overview.projects.filter(
+    (project) => project.status === ARCHIVED_STATUS,
+  ).length;
   return (
     <div className="space-y-6">
       <section className="rounded-lg border border-border p-4">
@@ -467,6 +583,10 @@ function HearthContent({ environmentId }: { environmentId: EnvironmentId }) {
             {error ? <p className="mt-1 text-destructive-foreground text-xs">{error}</p> : null}
           </div>
           <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setEditingOwner((open) => !open)}>
+              <UserIcon />
+              {gt("Your preferences")}
+            </Button>
             <Button variant="outline" size="sm" onClick={() => setEditingPrompt((open) => !open)}>
               <PencilIcon />
               {gt("Edit prompt")}
@@ -486,6 +606,9 @@ function HearthContent({ environmentId }: { environmentId: EnvironmentId }) {
             </Button>
           </div>
         </div>
+        {editingOwner ? (
+          <OwnerNoteEditor environmentId={environmentId} onClose={() => setEditingOwner(false)} />
+        ) : null}
         {editingPrompt ? (
           <KeeperPromptEditor
             environmentId={environmentId}
@@ -496,9 +619,18 @@ function HearthContent({ environmentId }: { environmentId: EnvironmentId }) {
       </section>
       <HearthInbox overview={value.overview} environmentId={environmentId} onOpen={openThread} />
       <section aria-label={gt("Projects")} className="space-y-3">
-        <h2 className="font-medium text-sm">
-          <T>Projects</T>
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-medium text-sm">
+            <T>Projects</T>
+          </h2>
+          {archivedCount === 0 ? null : (
+            <Button size="xs" variant="ghost" onClick={() => setShowArchived((show) => !show)}>
+              {showArchived
+                ? gt("Hide archived")
+                : gt("Show archived ({count})", { count: archivedCount })}
+            </Button>
+          )}
+        </div>
         {groups.length === 0 ? (
           <p className="text-muted-foreground text-sm">
             <T>No projects yet. Ask Keeper to create one.</T>

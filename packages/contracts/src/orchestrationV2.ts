@@ -3826,12 +3826,16 @@ const OrchestrationV2InternalCommand = Schema.Union([
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
   }),
-  /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
+  /**
+   * Moves a thread to a project without changing its cwd: one rooted at that folder, one that
+   * tracks it, or one that tracks `repository`, which the caller found the folder is a worktree of.
+   */
   Schema.Struct({
     type: Schema.Literal("thread.project.adopt-folder"),
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+    repository: Schema.optional(TrimmedNonEmptyString),
   }),
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push

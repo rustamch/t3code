@@ -115,6 +115,31 @@ const assertProjectWorktree = Effect.fn("mcp.assertProjectWorktree")(function* (
     });
 });
 
+/** The tracked repository of `projectId` whose git worktree the thread works in, if any. */
+const worktreeRepository = Effect.fn("mcp.worktreeRepository")(function* (
+  threadId: ThreadId,
+  projectId: ProjectId,
+) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const projects = yield* Project.ProjectService;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const real = (target: string) =>
+    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+  const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+  const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
+  if (shell?.worktreePath == null || Option.isNone(project)) return undefined;
+  const worktree = yield* real(shell.worktreePath);
+  for (const folder of project.value.trackedFolders ?? []) {
+    const worktrees = yield* git.listWorktreePaths(folder.path).pipe(
+      Effect.flatMap((paths) => Effect.forEach(paths, real)),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+    if (worktrees.includes(worktree)) return folder.path;
+  }
+  return undefined;
+});
+
 /** The composer falls back to the project's t3.json when no setting picks the mode. */
 const projectFileThreadEnvMode = Effect.fn("mcp.projectFileThreadEnvMode")(function* (
   workspaceRoot: string,
@@ -616,12 +641,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_thread_move: McpToolAccess.writesEnvironment(({ threadId, projectId }) =>
     Effect.gen(function* () {
       const threads = yield* ThreadManagement.ThreadManagementService;
+      const repository = yield* worktreeRepository(threadId, projectId);
       yield* threads
         .dispatch({
           type: "thread.project.adopt-folder",
           commandId: yield* newCommandId(),
           threadId,
           projectId,
+          ...(repository === undefined ? {} : { repository }),
         })
         .pipe(Effect.mapError(dispatchFailure));
       return { threadId, projectId };
