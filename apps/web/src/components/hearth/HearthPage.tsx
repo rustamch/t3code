@@ -81,7 +81,7 @@ function HearthProjectCard({
       onOpen(environmentId, result.value.threadId);
       return;
     }
-    setError(failureMessage(result, gt("Could not open the lead.")));
+    setError(failureMessage(result, gt`Could not open the lead.`));
   };
   const isRandom = group.id === RANDOM_PROJECT_ID;
   const archived = isArchived(group);
@@ -92,9 +92,7 @@ function HearthProjectCard({
     const api = readLocalApi();
     if (!archived && api) {
       const confirmed = await api.dialogs.confirm(
-        gt(
-          "Archive this project? Its note, sessions and threads are kept, and you can unarchive it.",
-        ),
+        gt`Archive this project? Its note, sessions and threads are kept, and you can unarchive it.`,
       );
       if (!confirmed) return;
     }
@@ -106,7 +104,7 @@ function HearthProjectCard({
     });
     setLeadBusy(false);
     if (result._tag === "Failure") {
-      setError(failureMessage(result, gt("Could not change the project.")));
+      setError(failureMessage(result, gt`Could not change the project.`));
     }
   };
 
@@ -126,7 +124,7 @@ function HearthProjectCard({
       onOpen(environmentId, result.value.threadId);
       return;
     }
-    setError(failureMessage(result, gt("Could not start the session.")));
+    setError(failureMessage(result, gt`Could not start the session.`));
   };
 
   const submit = async (event: FormEvent) => {
@@ -143,7 +141,7 @@ function HearthProjectCard({
       onOpen(environmentId, result.value.threadId);
       return;
     }
-    setError(failureMessage(result, gt("Could not start the session.")));
+    setError(failureMessage(result, gt`Could not start the session.`));
   };
 
   return (
@@ -156,9 +154,9 @@ function HearthProjectCard({
           <h3 className="truncate font-medium">{group.project?.title ?? group.id}</h3>
           <p className="truncate text-muted-foreground text-xs">
             {group.project === null
-              ? gt("No project note")
+              ? gt`No project note`
               : group.project.paths.length === 0
-                ? gt("No repository")
+                ? gt`No repository`
                 : group.project.paths.join(", ")}
           </p>
         </div>
@@ -172,7 +170,7 @@ function HearthProjectCard({
               onClick={() => void handleArchive()}
             >
               {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
-              {archived ? gt("Unarchive") : gt("Archive")}
+              {archived ? gt`Unarchive` : gt`Archive`}
             </Button>
           )}
           {group.project === null || isRandom || archived ? null : (
@@ -183,7 +181,7 @@ function HearthProjectCard({
               onClick={() => void handleLead()}
             >
               <UsersIcon />
-              {group.project.lead === null ? gt("Start lead") : gt("Open lead")}
+              {group.project.lead === null ? gt`Start lead` : gt`Open lead`}
             </Button>
           )}
           {isRandom || archived ? null : (
@@ -222,7 +220,7 @@ function HearthProjectCard({
                       {agent.model.split("/").at(-1)}
                     </span>
                   ) : null}
-                  {agent.role === "lead" ? <Badge variant="info">{gt("Lead")}</Badge> : null}
+                  {agent.role === "lead" ? <Badge variant="info">{gt`Lead`}</Badge> : null}
                   <Badge variant={agent.status === "blocked" ? "warning" : "secondary"}>
                     {agent.status}
                   </Badge>
@@ -236,13 +234,13 @@ function HearthProjectCard({
         <form className="mt-3 space-y-2" onSubmit={(event) => void quickLaunch(event)}>
           <div className="flex items-center gap-2">
             <Input
-              aria-label={gt("A little thing to do")}
-              placeholder={gt("A little thing to do…")}
+              aria-label={gt`A little thing to do`}
+              placeholder={gt`A little thing to do…`}
               value={task}
               onChange={(event) => setTask(event.target.value)}
             />
             <Button size="sm" type="submit" disabled={busy || task.trim() === ""}>
-              {busy ? gt("Starting…") : gt("Launch")}
+              {busy ? gt`Starting…` : gt`Launch`}
             </Button>
           </div>
           {error ? <p className="text-destructive-foreground text-xs">{error}</p> : null}
@@ -254,14 +252,14 @@ function HearthProjectCard({
       {starting ? (
         <form className="mt-3 space-y-2" onSubmit={(event) => void submit(event)}>
           <Input
-            aria-label={gt("Session title")}
-            placeholder={gt("Session title")}
+            aria-label={gt`Session title`}
+            placeholder={gt`Session title`}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
           />
           <Textarea
-            aria-label={gt("Task")}
-            placeholder={gt("What should this session do?")}
+            aria-label={gt`Task`}
+            placeholder={gt`What should this session do?`}
             value={task}
             onChange={(event) => setTask(event.target.value)}
           />
@@ -271,7 +269,7 @@ function HearthProjectCard({
             type="submit"
             disabled={busy || title.trim() === "" || task.trim() === ""}
           >
-            {busy ? gt("Starting…") : gt("Start session")}
+            {busy ? gt`Starting…` : gt`Start session`}
           </Button>
         </form>
       ) : null}
@@ -341,7 +339,7 @@ function HearthNoteForm<Note extends HearthNote, E>({
       {error ? <p className="text-destructive-foreground text-xs">{error}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={busy || !changed} onClick={() => void persist()}>
-          {gt("Save")}
+          {gt`Save`}
         </Button>
         {onRestart === undefined ? null : (
           <Button
@@ -352,11 +350,11 @@ function HearthNoteForm<Note extends HearthNote, E>({
               void persist().then((saved) => (saved ? onRestart() : undefined));
             }}
           >
-            {gt("Save and restart")}
+            {gt`Save and restart`}
           </Button>
         )}
         <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>
-          {gt("Close")}
+          {gt`Close`}
         </Button>
       </div>
     </div>
@@ -382,7 +380,7 @@ function KeeperPromptEditor({
   if (prompt === null) {
     return (
       <p className="mt-4 text-muted-foreground text-sm">
-        {AsyncResult.isFailure(result) ? gt("Could not load the prompt.") : gt("Loading prompt…")}
+        {AsyncResult.isFailure(result) ? gt`Could not load the prompt.` : gt`Loading prompt…`}
       </p>
     );
   }
@@ -391,12 +389,10 @@ function KeeperPromptEditor({
       key={String(prompt.version)}
       copy={{
         id: "keeper-prompt",
-        label: gt("Keeper prompt"),
-        description: gt(
-          "Keeper follows this in every conversation. A running Keeper picks it up when restarted.",
-        ),
-        placeholder: gt("How should Keeper work with you?"),
-        failure: gt("Could not save the prompt."),
+        label: gt`Keeper prompt`,
+        description: gt`Keeper follows this in every conversation. A running Keeper picks it up when restarted.`,
+        placeholder: gt`How should Keeper work with you?`,
+        failure: gt`Could not save the prompt.`,
       }}
       note={prompt}
       save={(input) => save({ environmentId, input })}
@@ -423,8 +419,8 @@ function OwnerNoteEditor({
     return (
       <p className="mt-4 text-muted-foreground text-sm">
         {AsyncResult.isFailure(result)
-          ? gt("Could not load your preferences.")
-          : gt("Loading your preferences…")}
+          ? gt`Could not load your preferences.`
+          : gt`Loading your preferences…`}
       </p>
     );
   }
@@ -433,12 +429,10 @@ function OwnerNoteEditor({
       key={String(note.version)}
       copy={{
         id: "owner-note",
-        label: gt("Your preferences ({path})", { path: note.path }),
-        description: gt(
-          "Every session's brief carries this note, and Keeper reads it before drafting briefs. Sessions launched after you save get the new text.",
-        ),
-        placeholder: gt("How should work be done in every project?"),
-        failure: gt("Could not save your preferences."),
+        label: gt`Your preferences (${{ path: note.path }})`,
+        description: gt`Every session's brief carries this note, and Keeper reads it before drafting briefs. Sessions launched after you save get the new text.`,
+        placeholder: gt`How should work be done in every project?`,
+        failure: gt`Could not save your preferences.`,
       }}
       note={note}
       save={(input) => save({ environmentId, input })}
@@ -458,9 +452,9 @@ function HearthInbox({
   onOpen: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
   const gt = useGT();
-  const label = { blocked: gt("Blocked"), observation: gt("Observation"), action: gt("To do") };
+  const label = { blocked: gt`Blocked`, observation: gt`Observation`, action: gt`To do` };
   return (
-    <section aria-label={gt("Inbox")}>
+    <section aria-label={gt`Inbox`}>
       <h2 className="mb-2 font-medium text-sm">
         <T>Inbox</T> <span className="text-muted-foreground">{overview.inbox.length}</span>
       </h2>
@@ -533,13 +527,13 @@ function HearthContent({ environmentId }: { environmentId: EnvironmentId }) {
       openThread(environmentId, opened.value.threadId);
       return;
     }
-    setError(failureMessage(opened, gt("Could not open Keeper.")));
+    setError(failureMessage(opened, gt`Could not open Keeper.`));
   };
   const handleRestart = async () => {
     const api = readLocalApi();
     if (!api) return;
     const confirmed = await api.dialogs.confirm(
-      gt("Restart Keeper? The current conversation is archived and a new one starts."),
+      gt`Restart Keeper? The current conversation is archived and a new one starts.`,
     );
     if (!confirmed) return;
     setOpening(true);
@@ -550,13 +544,13 @@ function HearthContent({ environmentId }: { environmentId: EnvironmentId }) {
       openThread(environmentId, restarted.value.threadId);
       return;
     }
-    setError(failureMessage(restarted, gt("Could not restart Keeper")));
+    setError(failureMessage(restarted, gt`Could not restart Keeper`));
   };
   const value = AsyncResult.getOrElse(result, () => null);
   if (value === null) {
     return (
       <p className="text-muted-foreground text-sm">
-        {AsyncResult.isFailure(result) ? gt("Could not read Hearth.") : gt("Loading Hearth…")}
+        {AsyncResult.isFailure(result) ? gt`Could not read Hearth.` : gt`Loading Hearth…`}
       </p>
     );
   }
@@ -590,11 +584,11 @@ function HearthContent({ environmentId }: { environmentId: EnvironmentId }) {
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => setEditingOwner((open) => !open)}>
               <UserIcon />
-              {gt("Your preferences")}
+              {gt`Your preferences`}
             </Button>
             <Button variant="outline" size="sm" onClick={() => setEditingPrompt((open) => !open)}>
               <PencilIcon />
-              {gt("Edit prompt")}
+              {gt`Edit prompt`}
             </Button>
             <Button
               variant="outline"
@@ -603,11 +597,11 @@ function HearthContent({ environmentId }: { environmentId: EnvironmentId }) {
               onClick={() => void handleRestart()}
             >
               <RotateCcwIcon />
-              {gt("Restart")}
+              {gt`Restart`}
             </Button>
             <Button size="sm" disabled={opening} onClick={() => void handleCentral()}>
               <MessageSquareIcon />
-              {opening ? gt("Opening…") : gt("Open")}
+              {opening ? gt`Opening…` : gt`Open`}
             </Button>
           </div>
         </div>
@@ -623,16 +617,14 @@ function HearthContent({ environmentId }: { environmentId: EnvironmentId }) {
         ) : null}
       </section>
       <HearthInbox overview={value.overview} environmentId={environmentId} onOpen={openThread} />
-      <section aria-label={gt("Projects")} className="space-y-3">
+      <section aria-label={gt`Projects`} className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-medium text-sm">
             <T>Projects</T>
           </h2>
           {archivedCount === 0 ? null : (
             <Button size="xs" variant="ghost" onClick={() => setShowArchived((show) => !show)}>
-              {showArchived
-                ? gt("Hide archived")
-                : gt("Show archived ({count})", { count: archivedCount })}
+              {showArchived ? gt`Hide archived` : gt`Show archived (${{ count: archivedCount }})`}
             </Button>
           )}
         </div>

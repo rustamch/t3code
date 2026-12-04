@@ -2,16 +2,21 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  UploadChatImageAttachment,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
 
 import {
   buildIncomingShareDraft,
   hasIncomingShareContent,
+  isOwnedShareFileUri,
   isShareFileUriUnderOwnedRoots,
   selectIncomingShareAttachments,
   selectIncomingShareAttachmentsForServer,
 } from "./incoming-share-model";
+
+const decodeUploadChatImageAttachment = Schema.decodeUnknownSync(UploadChatImageAttachment);
 
 const nativeImage = vi.hoisted(() => ({
   resize: vi.fn(),
@@ -444,6 +449,84 @@ describe("incoming native shares", () => {
     expect(removeOwnedFile.mock.calls.map(([uri]) => uri)).toEqual([resolvedUri, payloadUri]);
   });
 
+  it("names an image from its raw Android display name when a mixed share skips resolution", async () => {
+    const pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const persistFile = vi.fn(async (_uri: string, name: string) => `file:///documents/${name}`);
+
+    const result = await buildIncomingShareDraft({
+      id: "share-mixed",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [
+        {
+          shareType: "image",
+          value: "content://com.android.providers.media.documents/document/image%3A42",
+          mimeType: "image/png",
+          originalName: "vacation.png",
+        },
+        {
+          shareType: "file",
+          value: "content://com.android.providers.media.documents/document/document%3A99",
+          mimeType: "application/pdf",
+          originalName: "notes.pdf",
+        },
+      ],
+      resolvedPayloads: [],
+      fileReader: {
+        readBase64: async () => pngBase64,
+        persistFile,
+        readSize: async () => 68,
+        removeOwnedFile: () => {},
+      },
+    });
+
+    expect(result.attachments.map((attachment) => attachment.name)).toEqual([
+      "vacation.png",
+      "notes.pdf",
+    ]);
+    expect(persistFile.mock.calls.map(([, name]) => name)).toEqual(["vacation.png", "notes.pdf"]);
+  });
+
+  it("gives a resolved Android image with blank names a sendable filename", async () => {
+    const pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==";
+    const payload: SharePayload = {
+      value: "content://example/photo/1",
+      shareType: "image",
+      mimeType: "image/png",
+      originalName: null,
+    };
+    const result = await buildIncomingShareDraft({
+      id: "share-blank-name",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [payload],
+      resolvedPayloads: [
+        {
+          ...payload,
+          originalName: " ",
+          contentUri: "file:///cache/%20",
+          contentType: "image",
+          contentMimeType: "image/png",
+          contentSize: 70,
+        },
+      ],
+      fileReader: {
+        readBase64: async () => pngBase64,
+        persistFile: async (_uri, name) => `file:///documents/${encodeURIComponent(name)}`,
+        readSize: async () => 70,
+        removeOwnedFile: () => {},
+      },
+    });
+
+    expect(result.warnings).toEqual([]);
+    expect(result.attachments).toHaveLength(1);
+    const upload = decodeUploadChatImageAttachment({
+      ...result.attachments[0],
+      dataUrl: `data:image/png;base64,${pngBase64}`,
+    });
+    expect(upload.name).toBe("shared-image-1.png");
+  });
+
   it("uses current server support and limits when selecting a reserved share", () => {
     const file = {
       id: "file-1",
@@ -669,6 +752,34 @@ describe("share cleanup ownership", () => {
         ownedRoots,
       ),
     ).toBe(false);
+  });
+
+  it("deletes only the resolver's share copies on Android", () => {
+    const data = "file:///data/user/0/codes.t3.app";
+    const owned = (uri: string, platform = "android") =>
+      isOwnedShareFileUri(uri, {
+        platform,
+        cacheUri: `${data}/cache/`,
+        otherRootUris: [`${data}/files/`],
+      });
+    const copy = `${data}/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11`;
+    expect(owned(`file:${copy.slice("file://".length)}/report.pdf`)).toBe(true);
+    expect(
+      owned(
+        "file:///data/data/codes.t3.app/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11/a.png",
+      ),
+    ).toBe(true);
+    for (const uri of [
+      `${data}/files/t3-composer-attachments/id-report.pdf`,
+      `${data}/files/SQLite/state.db`,
+      `${data}/cache/http-cache/journal`,
+      `${data}/cache/expo-sharing/notes/notes.txt`,
+      `${copy}/..%2F..%2Ffiles%2FSQLite%2Fstate.db`,
+      copy,
+    ]) {
+      expect(owned(uri)).toBe(false);
+    }
+    expect(owned(`${data}/files/SQLite/state.db`, "ios")).toBe(true);
   });
 
   it("refuses non-file URIs and the owned root itself", () => {

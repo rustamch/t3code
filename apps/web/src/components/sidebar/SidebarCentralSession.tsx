@@ -115,12 +115,12 @@ export function SidebarCentralSession(props: {
     const api = readLocalApi();
     if (environmentId === null || !api) return;
     const confirmed = await api.dialogs.confirm(
-      gt("Restart Keeper? The current conversation is archived and a new one starts."),
+      gt`Restart Keeper? The current conversation is archived and a new one starts.`,
     );
     if (!confirmed) return;
     const restarted = await restartKeeper({ environmentId, input: {} });
     if (restarted._tag !== "Success") {
-      toastManager.add({ type: "error", title: gt("Could not restart Keeper") });
+      toastManager.add({ type: "error", title: gt`Could not restart Keeper` });
       return;
     }
     props.onNavigate?.();
@@ -136,8 +136,8 @@ export function SidebarCentralSession(props: {
     if (!api) return;
     const clicked = await api.contextMenu.show(
       [
-        { id: "restart", label: gt("Restart Keeper") },
-        { id: "prompt", label: gt("Edit Keeper prompt") },
+        { id: "restart", label: gt`Restart Keeper` },
+        { id: "prompt", label: gt`Edit Keeper prompt` },
       ],
       { x: event.clientX, y: event.clientY },
       contextMenuSourceOf(event),
@@ -169,7 +169,7 @@ export function SidebarCentralSession(props: {
           <FlameIcon className="size-3.5" />
         </span>
         <span className="min-w-0 flex-1 truncate font-semibold text-sidebar-foreground text-sm">
-          {gt("Keeper")}
+          {gt`Keeper`}
         </span>
         {dot ? (
           <span className={cn("size-2 shrink-0 rounded-full", DOT_CLASS_NAME[dot])} aria-hidden />
