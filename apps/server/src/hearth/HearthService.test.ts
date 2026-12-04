@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { hearthFailure, managedProjectChange, threadOfRef } from "./HearthService.ts";
+import { hearthFailure } from "./HearthCli.ts";
+import { managedProjectChange, threadOfRef } from "./HearthService.ts";
 import { hearthCentralInstructions } from "./hearthInstructions.ts";
 
 describe("hearthFailure", () => {

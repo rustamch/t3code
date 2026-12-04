@@ -141,7 +141,7 @@ import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
-import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
+import { reportProjectFailure, useProjectOrganize } from "../hooks/useProjectGroupUpdate";
 import {
   useEnvironmentProviders,
   useEnvironments,
@@ -711,7 +711,8 @@ function OpenCommandPaletteDialog(props: {
       group,
     ]),
   );
-  const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
+  const { canOrganizeProjectGroup: canPinProjectGroup, toggleProjectGroupPin } =
+    useProjectOrganize();
   // A row's target record can change when another machine's copy loads, so the kept
   // order follows the project group instead.
   const rowOrderKey = (prefix: string) => (item: CommandPaletteActionItem) =>

@@ -101,8 +101,8 @@ export function useProjectGroupUpdate() {
   return { updateProjectGroup, canOrganizeProjectGroup };
 }
 
-/** Pin state for a project group, shared by every list that can pin or unpin a project. */
-export function useProjectPin() {
+/** Pin and archive state for a project group, shared by every list that can organize a project. */
+export function useProjectOrganize() {
   const { updateProjectGroup, canOrganizeProjectGroup } = useProjectGroupUpdate();
   const environments = [...new Set(useProjects().map((project) => project.environmentId))].map(
     (environmentId) => ({ environmentId }),
@@ -111,24 +111,35 @@ export function useProjectPin() {
     environments,
     AuthOrchestrationOperateScope,
   );
-  type PinnableGroup = {
+  type OrganizableGroup = {
     readonly memberProjects: ReadonlyArray<ProjectGroupMember>;
     readonly pinned: boolean;
   };
-  const canPinProjectGroup = (group: PinnableGroup) =>
+  const canOrganizeGroup = (group: Pick<OrganizableGroup, "memberProjects">) =>
     canOrganizeProjectGroup(group.memberProjects) &&
     group.memberProjects.every((member) => operableEnvironmentIds.has(member.environmentId));
-  const setProjectGroupPinned = (group: PinnableGroup, pinned: boolean) => {
+  const setProjectGroupPinned = (group: OrganizableGroup, pinned: boolean) => {
     void updateProjectGroup(
       group.memberProjects,
       { pinned },
       pinned ? m(msg("Failed to pin project")) : m(msg("Failed to unpin project")),
     );
   };
+  /** Archiving keeps the project's threads; unarchiving brings the project back as it was. */
+  const setProjectGroupArchived = (
+    group: Pick<OrganizableGroup, "memberProjects">,
+    archived: boolean,
+  ) =>
+    updateProjectGroup(
+      group.memberProjects,
+      { archived },
+      archived ? m(msg("Failed to archive project")) : m(msg("Failed to unarchive project")),
+    );
   return {
-    canPinProjectGroup,
+    canOrganizeProjectGroup: canOrganizeGroup,
     setProjectGroupPinned,
-    toggleProjectGroupPin: (group: PinnableGroup) => setProjectGroupPinned(group, !group.pinned),
+    setProjectGroupArchived,
+    toggleProjectGroupPin: (group: OrganizableGroup) => setProjectGroupPinned(group, !group.pinned),
   };
 }
 

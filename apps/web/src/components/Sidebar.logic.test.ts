@@ -38,6 +38,7 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  resolveSidebarFolderGroups,
   resolveSidebarFolderDot,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
@@ -1713,6 +1714,49 @@ describe("sidebarFolderExpansionKeys", () => {
     expect(resolveProjectExpanded({}, keys)).toBe(true);
     expect(resolveProjectExpanded({ [cwdKey]: false }, keys)).toBe(false);
     expect(resolveProjectExpanded({ [keys[0]!]: true, [cwdKey]: false }, keys)).toBe(true);
+  });
+});
+
+describe("resolveSidebarFolderGroups", () => {
+  const group = (projectKey: string, archived: boolean) => ({
+    projectKey,
+    archived,
+    memberProjectRefs: [
+      { environmentId: localEnvironmentId, projectId: ProjectId.make(projectKey) },
+    ],
+  });
+  const open = group("open", false);
+  const shelved = group("shelved", true);
+  const retired = group("retired", true);
+  const all = [open, shelved, retired];
+  const folders = (input: {
+    showArchived: boolean;
+    routeProject?: string;
+    scoped?: ReadonlyArray<typeof open>;
+  }) =>
+    resolveSidebarFolderGroups({
+      scopedGroups: input.scoped ?? [],
+      pickableGroups: [open],
+      allGroups: all,
+      showArchived: input.showArchived,
+      routeThread:
+        input.routeProject === undefined
+          ? null
+          : { environmentId: localEnvironmentId, projectId: ProjectId.make(input.routeProject) },
+    }).map((entry) => entry.projectKey);
+
+  it("hides archived projects until they are shown, then lists them after the rest", () => {
+    expect(folders({ showArchived: false })).toEqual(["open"]);
+    expect(folders({ showArchived: true })).toEqual(["open", "shelved", "retired"]);
+  });
+
+  it("keeps the archived project that holds the open thread", () => {
+    expect(folders({ showArchived: false, routeProject: "retired" })).toEqual(["open", "retired"]);
+    expect(folders({ showArchived: false, routeProject: "open" })).toEqual(["open"]);
+  });
+
+  it("lists exactly the scoped projects", () => {
+    expect(folders({ showArchived: true, scoped: [shelved] })).toEqual(["shelved"]);
   });
 });
 

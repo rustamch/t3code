@@ -5,7 +5,6 @@ import {
   ProjectId,
   type Project,
   type ProjectCreatePayload,
-  type ProjectSettingsOverrides,
   type ProjectTrackedFolder,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
@@ -44,6 +43,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as ProjectArchiveHook from "./ProjectArchiveHook.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -128,7 +128,6 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
       "list-threads",
       "delete-thread",
       "dispatch-project-command",
-      "save-project-settings",
     ]),
     projectId: Schema.optional(ProjectId),
     workspaceRoot: Schema.optional(Schema.String),
@@ -205,6 +204,9 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const archiveHook = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProjectArchiveHook.ProjectArchiveHook),
+  );
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
@@ -631,37 +633,6 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  // Once legacy project settings are folded, new threads read these defaults from Settings only.
-  const saveProjectDefaults = Effect.fn("ProjectService.saveProjectDefaults")(function* (
-    input: ProjectUpdateInput,
-  ) {
-    const { projectId, defaultModelSelection, defaultThreadEnvMode } = input;
-    if (defaultModelSelection === undefined && defaultThreadEnvMode === undefined) return;
-    const failed = (cause: unknown) =>
-      new ProjectOperationError({ operation: "save-project-settings", projectId, cause });
-    const { projectSettingsOverrides } = yield* serverSettings.getSettings.pipe(
-      Effect.mapError(failed),
-    );
-    // A null clears the project's own value, so the environment default applies again.
-    const merged = {
-      ...projectSettingsOverrides[projectId],
-      ...(defaultModelSelection === undefined
-        ? {}
-        : { defaultModelSelection: defaultModelSelection ?? undefined }),
-      ...(defaultThreadEnvMode === undefined
-        ? {}
-        : { defaultThreadEnvMode: defaultThreadEnvMode ?? undefined }),
-    };
-    const next = Object.fromEntries(
-      Object.entries(merged).filter(([, value]) => value !== undefined),
-    ) as ProjectSettingsOverrides;
-    yield* serverSettings
-      .updateSettings({
-        projectSettingsOverrides: { [projectId]: Object.keys(next).length === 0 ? null : next },
-      })
-      .pipe(Effect.mapError(failed));
-  });
-
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
     function* (input) {
       const existing = yield* readRow(input.projectId);
@@ -671,6 +642,24 @@ export const make = Effect.gen(function* () {
       const previousRoot = existing.value.workspaceRoot;
       if (input.workspaceRoot !== undefined && input.workspaceRoot !== previousRoot) {
         yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
+      }
+      // Whatever else owns the folder archives first, so its refusal leaves the project as it was.
+      if (
+        archiveHook !== undefined &&
+        input.archived !== undefined &&
+        input.archived !== (existing.value.archivedAt !== null)
+      ) {
+        yield* archiveHook
+          .beforeArchive({
+            projectId: input.projectId,
+            workspaceRoot: previousRoot,
+            archived: input.archived,
+          })
+          .pipe(
+            Effect.mapError(
+              ({ detail }) => new ProjectInvalidError({ projectId: input.projectId, detail }),
+            ),
+          );
       }
       const workspaceRoot =
         input.workspaceRoot === undefined
@@ -767,7 +756,6 @@ export const make = Effect.gen(function* () {
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
       }
-      yield* saveProjectDefaults(input);
       return yield* readCommitted(input.projectId);
     },
   );

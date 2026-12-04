@@ -45,6 +45,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
+import * as ProjectArchiveHook from "./ProjectArchiveHook.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
@@ -291,13 +292,6 @@ it.layer(layerTest)("ProjectService", (it) => {
         autoPull: true,
         projectIcon: { kind: "emoji", emoji: "🦊" },
         faviconPath: "/work/project/custom.svg",
-        defaultModelSelection: modelSelection,
-        defaultThreadEnvMode: "worktree",
-      });
-      const settings = yield* ServerSettings.ServerSettingsService;
-      // New threads read a project's defaults from Settings once legacy settings are folded.
-      assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
-        defaultModelSelection: modelSelection,
         defaultThreadEnvMode: "worktree",
       });
       assert.equal(updated.title, "Renamed");
@@ -324,15 +318,6 @@ it.layer(layerTest)("ProjectService", (it) => {
         faviconPath: null,
         defaultThreadEnvMode: null,
       });
-      assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
-        defaultModelSelection: modelSelection,
-      });
-      yield* service.update({
-        commandId: CommandId.make("command:project:reset-model"),
-        projectId,
-        defaultModelSelection: null,
-      });
-      assert.isUndefined((yield* settings.getSettings).projectSettingsOverrides[projectId]);
       assert.isFalse(reset.autoPull);
       assert.isNull(reset.projectIcon);
       assert.equal(
@@ -367,13 +352,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       `;
       assert.deepEqual(
         changes.map((change) => change.event_type),
-        [
-          "project.created",
-          "project.meta-updated",
-          "project.meta-updated",
-          "project.meta-updated",
-          "project.deleted",
-        ],
+        ["project.created", "project.meta-updated", "project.meta-updated", "project.deleted"],
       );
     }),
   );
@@ -1156,6 +1135,62 @@ it.effect("refuses a worktree container as a new project and as a new workspace 
       );
     }).pipe(Effect.provide(layerTest));
   }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
+
+it.effect("archives through the archive hook, which can refuse, and unarchives the same way", () =>
+  Effect.gen(function* () {
+    const calls: Array<{ readonly workspaceRoot: string; readonly archived: boolean }> = [];
+    let refusal: string | undefined;
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(
+        ProjectArchiveHook.ProjectArchiveHook,
+        ProjectArchiveHook.ProjectArchiveHook.of({
+          beforeArchive: ({ workspaceRoot, archived }) => {
+            calls.push({ workspaceRoot, archived });
+            return refusal === undefined ? Effect.void : Effect.fail({ detail: refusal });
+          },
+        }),
+      ),
+    );
+    const projectId = ProjectId.make("project:archive");
+    let step = 0;
+    const setArchived = (archived: boolean) =>
+      service.update({
+        commandId: CommandId.make(`command:archive:${(step += 1)}`),
+        projectId,
+        archived,
+      });
+    yield* service.create({
+      commandId: CommandId.make("command:archive:create"),
+      projectId,
+      title: "Archive",
+      workspaceRoot: "/work/archive",
+    });
+
+    refusal = "project `archive` still has 1 open sessions";
+    const refused = yield* Effect.flip(setArchived(true));
+    assert.equal(refused._tag, "ProjectInvalidError");
+    assert.include(refused.message, "still has 1 open sessions");
+    assert.isNull(Option.getOrThrow(yield* service.getById(projectId)).archivedAt ?? null);
+
+    refusal = undefined;
+    assert.isNotNull((yield* setArchived(true)).archivedAt ?? null);
+    // Archiving again changes nothing, so the hook is not asked again.
+    assert.isNotNull((yield* setArchived(true)).archivedAt ?? null);
+    assert.isNull((yield* setArchived(false)).archivedAt ?? null);
+    // Other updates never ask it.
+    yield* service.update({
+      commandId: CommandId.make("command:archive:rename"),
+      projectId,
+      title: "Renamed",
+    });
+
+    assert.deepEqual(calls, [
+      { workspaceRoot: "/work/archive", archived: true },
+      { workspaceRoot: "/work/archive", archived: true },
+      { workspaceRoot: "/work/archive", archived: false },
+    ]);
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
 it.effect("serializes two projects claiming the same workspace root", () =>

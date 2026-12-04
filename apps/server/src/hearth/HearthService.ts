@@ -15,17 +15,13 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeOS from "node:os";
-import * as Config from "effect/Config";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -34,6 +30,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { readyModelSelection } from "../provider/readyModelSelection.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as HearthCli from "./HearthCli.ts";
 import { hearthCentralInstructions } from "./hearthInstructions.ts";
 
 const decodeOverview = Schema.decodeUnknownEffect(Schema.fromJsonString(HearthOverview));
@@ -44,7 +41,6 @@ const encodeSynced = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema
 const decodeLaunched = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ ref: Schema.String })),
 );
-const READ_TIMEOUT = Duration.seconds(15);
 const LAUNCH_TIMEOUT = Duration.minutes(2);
 const MAX_CENTRAL_GENERATIONS = 100;
 const RANDOM_PROJECT_ID = "random";
@@ -65,30 +61,7 @@ Little one-off things that do not belong to another project.
 ## Blocked on
 `;
 
-const isHearthError = Schema.is(HearthError);
-const failure = (message: string) => new HearthError({ message });
-
-const commandMessage = (cause: unknown) =>
-  String(cause).includes("ENOENT")
-    ? "The hearth command is not installed."
-    : "The hearth command could not run.";
-
-/** Hearth quotes the whole command, brief included, before the reason it failed. */
-export const hearthFailure = (stderr: string) => {
-  const text = stderr.trim();
-  const reason = text.slice(text.lastIndexOf("` failed: ") + 1).replace(/^ failed: /, "");
-  return (
-    (text.includes("` failed: ") ? reason : text).slice(-2_000) || "The hearth command failed."
-  );
-};
-
-const optionalEnv = Effect.fn("HearthService.optionalEnv")(
-  function* (name: string) {
-    const value = yield* Config.String(name).pipe(Config.option, Config.map(Option.getOrUndefined));
-    return value;
-  },
-  Effect.orElseSucceed(() => undefined),
-);
+const failure = HearthCli.failure;
 
 interface TrackedFolder {
   readonly path: string;
@@ -130,65 +103,20 @@ export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const random = yield* SecureRandom.SecureRandom;
   const uuid = random.uuidV4().pipe(Effect.orDie);
-
+  const cli = yield* HearthCli.make;
+  const { store, bin, run, managedRoot } = cli;
   const home = NodeOS.homedir();
-  const store =
-    (yield* optionalEnv("HEARTH_STORE")) ?? path.join(config.baseDir, "hearth", "store.sqlite");
-  const configuredBin = yield* optionalEnv("HEARTH_BIN");
-  const cargoBin = path.join(home, ".cargo/bin/hearth");
-
-  const bin = Effect.gen(function* () {
-    if (configuredBin !== undefined) return configuredBin;
-    const installed = yield* fileSystem.exists(cargoBin).pipe(Effect.orElseSucceed(() => false));
-    return installed ? cargoBin : "hearth";
-  });
-
-  const run = Effect.fn("HearthService.run")(function* (
-    args: ReadonlyArray<string>,
-    timeout: Duration.Duration,
-    input?: string,
-  ) {
-    const program = yield* bin;
-    const finished = yield* Effect.gen(function* () {
-      const child = yield* spawner.spawn(
-        ChildProcess.make(program, [...args], {
-          shell: false,
-          detached: false,
-          stdin: input === undefined ? "ignore" : Stream.make(new TextEncoder().encode(input)),
-          stdout: "pipe",
-          stderr: "pipe",
-          extendEnv: true,
-          // `t3` run by Hearth must reach this server, not another install's.
-          env: { T3CODE_HOME: config.baseDir },
-        }),
-      );
-      const [stdout, stderr, exitCode] = yield* Effect.all(
-        [
-          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
-          child.stderr.pipe(Stream.decodeText(), Stream.mkString),
-          child.exitCode,
-        ],
-        { concurrency: "unbounded" },
-      );
-      if (Number(exitCode) !== 0) return yield* failure(hearthFailure(stderr));
-      return stdout;
-    }).pipe(
-      Effect.scoped,
-      Effect.timeoutOption(timeout),
-      Effect.mapError((cause) => (isHearthError(cause) ? cause : failure(commandMessage(cause)))),
-    );
-    if (Option.isNone(finished)) return yield* failure("The hearth command timed out.");
-    return finished.value;
-  });
 
   const readOverview = Effect.gen(function* () {
     const exists = yield* fileSystem.exists(store).pipe(Effect.orElseSucceed(() => false));
     if (!exists) return yield* failure(`No Hearth store at ${store}.`);
     // Archived projects are kept so the page can show them on request; sync skips them.
-    const output = yield* run(["agents", "overview", "--archived", "--store", store], READ_TIMEOUT);
+    const output = yield* run(
+      ["agents", "overview", "--archived", "--store", store],
+      HearthCli.READ_TIMEOUT,
+    );
     return yield* decodeOverview(output).pipe(
       Effect.mapError(() => failure("This version of hearth printed an unknown overview.")),
     );
@@ -214,9 +142,6 @@ export const make = Effect.gen(function* () {
     if (legacy) ids.add(RANDOM_PROJECT_ID);
     return ids;
   });
-
-  const managedRoot = (id: string) =>
-    path.join(path.dirname(store), "plugins", "agents", "projects", id);
 
   const expandHome = (value: string) =>
     value.startsWith("~/") ? path.join(home, value.slice(2)) : value;
@@ -248,6 +173,17 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const setProjectArchived = Effect.fn("HearthService.setProjectArchived")(function* (
+    projectId: ProjectId,
+    archived: boolean,
+  ) {
+    yield* projects.update({
+      commandId: CommandId.make(`hearth-project-archive:${yield* uuid}`),
+      projectId,
+      archived,
+    });
+  });
+
   const syncOverview = Effect.fn("HearthService.syncOverview")(function* (
     first: HearthOverviewDocument,
   ) {
@@ -260,18 +196,25 @@ export const make = Effect.gen(function* () {
       // Without `--expect`, Hearth refuses to replace a note that already exists.
       yield* run(
         ["write", `projects/${RANDOM_PROJECT_ID}.md`, "--store", store],
-        READ_TIMEOUT,
+        HearthCli.READ_TIMEOUT,
         RANDOM_PROJECT_NOTE,
       );
       current = yield* readOverview;
     }
     let changed = false;
     for (const project of current.projects) {
-      if (["done", "dropped", "archived"].includes(project.status ?? "")) continue;
       const root = managedRoot(project.id);
+      const existing = Option.getOrNull(yield* projects.getByWorkspaceRoot(root));
+      // `hearth agents archive|unarchive` run from a shell reaches the T3 project here. A done or
+      // dropped project's T3 project is left as the owner keeps it.
+      const archived = project.status === "archived";
+      const closed = ["done", "dropped"].includes(project.status ?? "");
+      if (existing !== null && !closed && archived !== (existing.archivedAt != null)) {
+        yield* setProjectArchived(existing.id, archived);
+      }
+      if (["done", "dropped", "archived"].includes(project.status ?? "")) continue;
       // A checkout that is not on this machine is tracked once it is, on a later sync.
       const present = yield* Effect.filter([...new Set(project.paths.map(expandHome))], isFolder);
-      const existing = Option.getOrNull(yield* projects.getByWorkspaceRoot(root));
       const change = managedProjectChange({
         existing,
         removedByOwner: synced.has(project.id),
@@ -336,7 +279,7 @@ export const make = Effect.gen(function* () {
           Effect.mapError(() => failure("Could not reopen Keeper.")),
         );
 
-  const readKeeperPrompt = run(["agents", "prompt", "--store", store], READ_TIMEOUT).pipe(
+  const readKeeperPrompt = run(["agents", "prompt", "--store", store], HearthCli.READ_TIMEOUT).pipe(
     Effect.flatMap((output) =>
       decodeKeeperPrompt(output).pipe(
         Effect.mapError(() => failure("This version of hearth printed an unknown prompt.")),
@@ -344,7 +287,7 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const readOwnerNote = run(["agents", "owner", "--store", store], READ_TIMEOUT).pipe(
+  const readOwnerNote = run(["agents", "owner", "--store", store], HearthCli.READ_TIMEOUT).pipe(
     Effect.flatMap((output) =>
       decodeOwnerNote(output).pipe(
         Effect.mapError(() => failure("This version of hearth printed an unknown owner note.")),
@@ -455,7 +398,10 @@ export const make = Effect.gen(function* () {
     } else {
       yield* reopen(threadId, shell.archivedAt);
     }
-    yield* run(["config", "--store", store, "coordinator", `t3:${threadId}`], READ_TIMEOUT);
+    yield* run(
+      ["config", "--store", store, "coordinator", `t3:${threadId}`],
+      HearthCli.READ_TIMEOUT,
+    );
     return { threadId };
   });
 
@@ -496,7 +442,10 @@ export const make = Effect.gen(function* () {
         creationSource: "web",
       })
       .pipe(Effect.mapError(() => failure("Could not start Keeper.")));
-    yield* run(["config", "--store", store, "coordinator", `t3:${threadId}`], READ_TIMEOUT);
+    yield* run(
+      ["config", "--store", store, "coordinator", `t3:${threadId}`],
+      HearthCli.READ_TIMEOUT,
+    );
     if (previous !== null && previousId !== null && previous.archivedAt === null) {
       const id = yield* uuid;
       yield* threads
@@ -526,7 +475,7 @@ export const make = Effect.gen(function* () {
         store,
         ...(input.version === null ? [] : ["--expect", String(input.version)]),
       ],
-      READ_TIMEOUT,
+      HearthCli.READ_TIMEOUT,
       input.text,
     );
     yield* writeKeeperFiles(path.join(config.baseDir, "hearth", "central"));
@@ -545,39 +494,37 @@ export const make = Effect.gen(function* () {
         store,
         ...(input.version === null ? [] : ["--expect", String(input.version)]),
       ],
-      READ_TIMEOUT,
+      HearthCli.READ_TIMEOUT,
       input.text,
     );
     yield* writeKeeperFiles(path.join(config.baseDir, "hearth", "central"));
     return yield* readOwnerNote;
   });
 
-  /** Hearth refuses while a session is open; the T3 project follows, keeping its threads. */
+  /**
+   * Archives the project's own T3 project, which archives the Hearth project first (see
+   * `HearthCli.layerProjectArchiveHook`), so the card and the sidebar take one path. Hearth refuses
+   * while a session is open. A project with no T3 project yet only changes in Hearth.
+   */
   const archiveProject = Effect.fn("HearthService.archiveProject")(function* (
     input: HearthArchiveProjectInput,
   ) {
-    yield* run(
-      [
-        "agents",
-        input.archived ? "archive" : "unarchive",
-        "--store",
-        store,
-        `--project=${input.project}`,
-      ],
-      READ_TIMEOUT,
-    );
     const existing = yield* projects
       .getByWorkspaceRoot(managedRoot(input.project))
       .pipe(Effect.mapError(() => failure("Could not read the project's T3 project.")));
-    if (Option.isSome(existing)) {
-      yield* projects
-        .update({
-          commandId: CommandId.make(`hearth-project-archive:${yield* uuid}`),
-          projectId: existing.value.id,
-          archived: input.archived,
-        })
-        .pipe(Effect.mapError(() => failure("Could not update the project's T3 project.")));
+    if (Option.isNone(existing)) {
+      yield* cli.setArchived(input.project, input.archived);
+      return {};
     }
+    yield* setProjectArchived(existing.value.id, input.archived).pipe(
+      Effect.mapError((error) =>
+        failure(
+          error._tag === "ProjectInvalidError"
+            ? error.detail
+            : "Could not update the project's T3 project.",
+        ),
+      ),
+    );
     return {};
   });
 

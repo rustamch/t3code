@@ -1127,6 +1127,42 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
+/**
+ * The project groups boring folders are drawn for, in order. A scope lists exactly its projects.
+ * Otherwise archived projects follow the rest only when the user shows them, except the one
+ * holding the open thread, which stays listed like the open thread in a closed folder.
+ */
+export function resolveSidebarFolderGroups<
+  TGroup extends {
+    readonly archived: boolean;
+    readonly memberProjectRefs: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly projectId: string;
+    }>;
+  },
+>(input: {
+  readonly scopedGroups: readonly TGroup[];
+  readonly pickableGroups: readonly TGroup[];
+  readonly allGroups: readonly TGroup[];
+  readonly showArchived: boolean;
+  readonly routeThread: Pick<SidebarThreadSummary, "environmentId" | "projectId"> | null;
+}): readonly TGroup[] {
+  if (input.scopedGroups.length > 0) return input.scopedGroups;
+  const { routeThread } = input;
+  const holdsRouteThread = (group: TGroup) =>
+    routeThread !== null &&
+    group.memberProjectRefs.some(
+      (ref) =>
+        ref.environmentId === routeThread.environmentId && ref.projectId === routeThread.projectId,
+    );
+  return [
+    ...input.pickableGroups,
+    ...input.allGroups.filter(
+      (group) => group.archived && (input.showArchived || holdsRouteThread(group)),
+    ),
+  ];
+}
+
 export type SidebarV2TopStatusKind =
   | "approval"
   | "done"

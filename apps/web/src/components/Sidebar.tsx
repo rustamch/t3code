@@ -69,6 +69,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 
 import {
+  ArchiveIcon,
   CheckIcon,
   ChevronDownIcon,
   FolderIcon,
@@ -133,7 +134,7 @@ import {
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
-import { useProjectPin } from "../hooks/useProjectGroupUpdate";
+import { useProjectOrganize } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
@@ -191,6 +192,7 @@ import {
   applySidebarThreadDrop,
   filterSidebarV2VisibleThreads,
   groupSidebarThreadsByProject,
+  resolveSidebarFolderGroups,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
@@ -362,6 +364,7 @@ const FOLDER_SETTLED_EXPANDED_KEY = "t3code:sidebar:folder-settled-expanded";
 const NO_EXPANDED_FOLDERS: readonly string[] = [];
 const expandedFoldersSchema = Schema.Array(Schema.String);
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
+const SHOW_ARCHIVED_PROJECTS_KEY = "t3code:sidebar:show-archived-projects";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 
 const inboxReturns = createInboxReturnTracker();
@@ -1364,10 +1367,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
   const {
-    canPinProjectGroup: canPinProject,
+    canOrganizeProjectGroup: canOrganizeProject,
     setProjectGroupPinned,
+    setProjectGroupArchived,
     toggleProjectGroupPin,
-  } = useProjectPin();
+  } = useProjectOrganize();
   const handleProjectSettings = useStableCallback(
     (
       event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
@@ -1406,11 +1410,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             [
               { id: "new-thread", label: gt`New thread` },
               { id: "copy-path", label: gt`Copy path` },
-              ...(canPinProject(group)
+              ...(canOrganizeProject(group)
                 ? [
                     group.pinned
                       ? { id: "unpin", label: gt`Unpin project`, icon: "pin-off" }
                       : { id: "pin", label: gt`Pin project`, icon: "pin" },
+                    group.archived
+                      ? { id: "unarchive", label: gt`Unarchive project`, icon: "archive" }
+                      : { id: "archive", label: gt`Archive project`, icon: "archive" },
                   ]
                 : []),
               { id: "project-settings", label: gt`Project settings`, icon: "settings" },
@@ -1431,6 +1438,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "unpin":
             setProjectGroupPinned(group, clicked.value === "pin");
             return;
+          case "archive":
+          case "unarchive":
+            void setProjectGroupArchived(group, clicked.value === "archive");
+            return;
           case "project-settings":
             openProjectSettings(group);
             return;
@@ -1441,6 +1452,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   // The central session has its own row above the project folders.
   const projectThreads = listedThreads.filter((thread) => !isCentralThread(thread));
+  const [showArchivedProjects, setShowArchivedProjects] = useLocalStorage(
+    SHOW_ARCHIVED_PROJECTS_KEY,
+    false,
+    Schema.Boolean,
+  );
+  const archivedProjectCount = projectGroups.filter((project) => project.archived).length;
+  const routeRowThread =
+    routeRowThreadKey === null
+      ? null
+      : (projectThreads.find((thread) => threadShellKey(thread) === routeRowThreadKey) ?? null);
   const {
     workingShelfEnabled,
     pinnedThreads,
@@ -1491,13 +1512,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeRowThreadKey,
     departingThreadKey,
     folderGroups: boringSidebarEnabled
-      ? scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
-        : scopedProjectGroups
+      ? resolveSidebarFolderGroups({
+          scopedGroups: scopedProjectGroups,
+          pickableGroups: scopeGroups,
+          allGroups: projectGroups,
+          showArchived: showArchivedProjects,
+          routeThread: routeRowThread,
+        })
       : null,
+    // Shown archived projects keep their folders, so one with no threads can be unarchived.
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+      scopedProjectGroups.length > 0 || (group.archived ? showArchivedProjects : group.pinned),
   });
 
   // Ranked across environments as the palette ranks them, so one
@@ -3392,7 +3417,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         // The thread pin shortcut pins the highlighted project here.
                         if (
                           project &&
-                          canPinProject(project) &&
+                          canOrganizeProject(project) &&
                           isProjectPinShortcut(event, keybindings)
                         ) {
                           event.preventDefault();
@@ -3478,7 +3503,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             {project ? (
                               <ProjectRowActions
                                 pin={
-                                  canPinProject(project) ? (
+                                  canOrganizeProject(project) ? (
                                     <ProjectPinButton
                                       name={project.displayName}
                                       pinned={project.pinned}
@@ -3910,6 +3935,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           for (const thread of folder.settledThreads) {
                             items.push(renderThreadRow(thread, "settled", folderRow));
                           }
+                        }
+                        if (scopedProjectGroups.length === 0 && archivedProjectCount > 0) {
+                          items.push(
+                            <li key="show-archived-projects" className="list-none">
+                              <button
+                                type="button"
+                                data-sidebar-row="show-archived-projects"
+                                aria-pressed={showArchivedProjects}
+                                onClick={() => setShowArchivedProjects((shown) => !shown)}
+                                className={REVEAL_ROW_CLASS_NAME}
+                              >
+                                <ArchiveIcon aria-hidden className="size-4 shrink-0" />
+                                {showArchivedProjects
+                                  ? gt`Hide archived`
+                                  : gt`Show archived (${{ count: archivedProjectCount }})`}
+                              </button>
+                            </li>,
+                          );
                         }
                         continue;
                       }
