@@ -321,3 +321,31 @@ it("opens the mobile sheet without a transition while panel animations are off",
   expect(popup).not.toBeNull();
   expect(getComputedStyle(popup!).transitionDuration).toBe("0s");
 });
+
+it("keeps the mobile drawer opaque under a theme that makes the sidebar translucent", async () => {
+  await page.viewport(390, 844);
+  // Desktop themes may show what is beside the sidebar through it; the drawer covers the page instead.
+  const theme = document.createElement("style");
+  theme.textContent =
+    '[data-slot="sidebar"], [data-slot="sidebar-inner"] { background: transparent !important; }';
+  document.head.append(theme);
+  try {
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar>
+          <span>Sheet contents</span>
+        </Sidebar>
+        <SidebarTrigger />
+      </SidebarProvider>,
+      { router: false /* no routes involved */ },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    const sheet = document.querySelector<HTMLElement>('[data-mobile="true"][data-slot="sidebar"]');
+    expect(sheet?.textContent).toContain("Sheet contents");
+    const base = sheet!.querySelector<HTMLElement>('[data-slot="sidebar-sheet-surface"]');
+    expect(base).not.toBeNull();
+    expect(getComputedStyle(base!).backgroundColor).not.toMatch(/^rgba\(0, 0, 0, 0\)$|transparent/);
+  } finally {
+    theme.remove();
+  }
+});
