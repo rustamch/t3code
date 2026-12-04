@@ -309,6 +309,8 @@ describe("sidebar project labels for older records", () => {
       stack.defer(() => __setClientSettingsForTests(previousSettings));
       __setClientSettingsForTests({
         ...DEFAULT_CLIENT_SETTINGS,
+        boringSidebarEnabled: false,
+        hearthSidebarDefaultsApplied: true,
         sidebarProjectGroupingMode: mode,
       });
       const older = { ...project("older"), title: "Desktop", workspaceRoot: "/projects/Desktop" };
@@ -1088,6 +1090,14 @@ describe("sidebar settled pagination", () => {
   });
 
   it("retries a failed page without revealing another one", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      hearthSidebarDefaultsApplied: true,
+    });
     // Threads below `loaded` are listed; a page past them fails while `failing` is set.
     let loaded = 0;
     let failing = false;
@@ -1411,7 +1421,12 @@ describe("sidebar thread card layout", () => {
     stack.defer(() => style.remove());
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: layout });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      hearthSidebarDefaultsApplied: true,
+      sidebarRowLayout: layout,
+    });
     const shortProject = project("web");
     const longName = "a-project-name-long-enough-to-crowd-any-line-it-is-placed-on";
     const remoteId = EnvironmentId.make("remote");

@@ -258,6 +258,9 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    // Upstream's shelf layout; Forge defaults to project folders.
+    boringSidebarEnabled: false,
+    hearthSidebarDefaultsApplied: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1400, 900);

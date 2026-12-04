@@ -159,6 +159,8 @@ export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 project rename",
   "t3 thread",
   "t3 thread list",
+  "t3 thread move",
+  "t3 thread rename",
   "t3 thread start",
   "t3 thread send",
   "t3 thread show",
