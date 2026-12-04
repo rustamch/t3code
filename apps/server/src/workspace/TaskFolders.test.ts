@@ -187,6 +187,26 @@ it.live("lays a plain wrapper out as links around its repositories' worktrees", 
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>
   left.name.localeCompare(right.name);
 
+it.live("names the branch whose name a requested branch would sit inside", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const work = path.join(tmp, "work");
+      yield* fileSystem.makeDirectory(work, { recursive: true });
+      const app = yield* repository("app");
+      // Git keeps `forge` as a file, so no `forge/...` branch can be made beside it.
+      yield* run(app, "branch", "forge");
+      state.workspaceRoot = work;
+      state.trackedFolders = tracked(app);
+
+      const refused = yield* Effect.flip(create("forge/archive-projects", [{ path: app }]));
+
+      assert.include(refused.message, 'branch "forge" exists');
+      assert.include(refused.message, 'does not start with "forge/"');
+    }),
+  ),
+);
+
 it.live("keeps a Git project and its sibling repository side by side", () =>
   withState((state) =>
     Effect.gen(function* () {

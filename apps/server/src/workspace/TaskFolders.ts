@@ -726,10 +726,15 @@ const make = Effect.gen(function* () {
       if (!names.some((list) => list.some((existing) => collides(existing, candidate))))
         return Effect.succeed(candidate);
     }
+    // Every suffix still nests under a branch named like a folder of `branch`, so name that one.
+    const enclosing = names.flat().find((existing) => branch.startsWith(`${existing}/`));
     return Effect.fail(
       new TaskFolderError({
         operation,
-        detail: `No branch name based on "${branch}" is free in every repository.`,
+        detail:
+          enclosing === undefined
+            ? `No branch name based on "${branch}" is free in every repository.`
+            : `No branch name based on "${branch}" is free: branch "${enclosing}" exists, and git cannot create a branch inside another branch's name. Use a name that does not start with "${enclosing}/".`,
       }),
     );
   };
