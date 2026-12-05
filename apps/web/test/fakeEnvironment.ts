@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   EventId,
   ExecutionEnvironmentDescriptor,
+  type HearthOverview,
   MessageId,
   NodeId,
   OrchestrationV2DispatchCommandError,
@@ -439,6 +440,8 @@ let pendingDispatches: Array<{
 let pendingAssetUrls: Array<Deferred.Deferred<AssetCreateUrlResult>> = [];
 let sequence = 1;
 let configGate: Deferred.Deferred<void> | null = null;
+// Without one, the overview call stays unanswered, like a server with no Hearth reply yet.
+let hearthOverview: HearthOverview | null = null;
 const awaitConfig = Effect.suspend(() =>
   configGate === null ? Effect.void : Deferred.await(configGate),
 );
@@ -566,6 +569,12 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [WS_METHODS.subscribeServerConfig]: subscribeConfig,
+  [WS_METHODS.hearthOverview]: () =>
+    Effect.suspend(() =>
+      hearthOverview === null
+        ? Effect.never
+        : Effect.succeed({ state: "ready" as const, overview: hearthOverview }),
+    ),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
@@ -640,6 +649,7 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly holdConfig?: boolean;
+    readonly hearthOverview?: HearthOverview;
   },
 ): Disposable {
   threads = fixtures;
@@ -663,6 +673,7 @@ export function installFakeEnvironment(
     })),
   ];
   holdCommand = options?.holdCommand ?? (() => false);
+  hearthOverview = options?.hearthOverview ?? null;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
@@ -690,6 +701,7 @@ export function installFakeEnvironment(
       acceptCommands = false;
       projects = [project];
       holdCommand = () => false;
+      hearthOverview = null;
       configGate = null;
       pendingDispatches = [];
       pendingAssetUrls = [];

@@ -64,3 +64,47 @@ export function quickLaunchTitle(task: string) {
 /** The thread id in a `t3:<id>` session ref, or null for a session outside T3. */
 export const hearthThreadId = (ref: string | null) =>
   ref?.startsWith("t3:") && ref.length > 3 ? ref.slice(3) : null;
+
+/** The role `hearth agents launch --lead` records. */
+const LEAD_ROLE = "lead";
+
+export type HearthLeadState =
+  | { readonly kind: "running"; readonly sessions: number }
+  | { readonly kind: "blocked"; readonly reason: string | null };
+
+/** Where a thread sits under its project's lead. */
+export type HearthThreadRole =
+  | { readonly kind: "lead"; readonly state: HearthLeadState }
+  | { readonly kind: "session" };
+
+const SESSION_ROLE: HearthThreadRole = { kind: "session" };
+
+/**
+ * Each open lead's thread, and the threads of the sessions that report to it: every other
+ * session of its project. Keyed by thread id.
+ */
+export function hearthThreadRoles(overview: HearthOverview): ReadonlyMap<string, HearthThreadRole> {
+  const roles = new Map<string, HearthThreadRole>();
+  for (const lead of overview.agents) {
+    const leadThreadId = hearthThreadId(lead.ref);
+    if (lead.role !== LEAD_ROLE || !isOpenAgent(lead) || leadThreadId === null) continue;
+    const sessions = overview.agents.filter(
+      (agent) => agent.project === lead.project && agent.ref !== lead.ref,
+    );
+    for (const session of sessions) {
+      const threadId = hearthThreadId(session.ref);
+      if (threadId !== null) roles.set(threadId, SESSION_ROLE);
+    }
+    const state: HearthLeadState =
+      lead.status === "blocked"
+        ? {
+            kind: "blocked",
+            reason:
+              overview.inbox.find((item) => item.kind === "blocked" && item.ref === lead.ref)
+                ?.detail ?? null,
+          }
+        : { kind: "running", sessions: sessions.filter(isOpenAgent).length };
+    roles.set(leadThreadId, { kind: "lead", state });
+  }
+  return roles;
+}

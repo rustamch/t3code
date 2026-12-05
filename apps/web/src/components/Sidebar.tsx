@@ -300,6 +300,7 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { hearthRoleOf, useHearthThreadRoles, withLeadFirst } from "./sidebar/useHearthThreadRoles";
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -461,6 +462,8 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  // Pins a project's lead first in its folder.
+  readonly isLeadThread: (thread: EnvironmentThreadShell) => boolean;
 }) {
   const {
     projectScopeKey,
@@ -474,6 +477,7 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
+    isLeadThread,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -604,7 +608,8 @@ function useSidebarThreads(input: {
           const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
           // A closed folder previews nothing; either way the open thread stays listed.
           const previewCount = collapsed ? 0 : FOLDER_PREVIEW_COUNT;
-          const tail = folder.threads.slice(previewCount);
+          const folderThreads = withLeadFirst(folder.threads, isLeadThread);
+          const tail = folderThreads.slice(previewCount);
           const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
           const listsAll = showAll || hidden.length === 0;
           return {
@@ -616,9 +621,9 @@ function useSidebarThreads(input: {
             group: folder.group,
             collapsed,
             threads: listsAll
-              ? folder.threads
+              ? folderThreads
               : [
-                  ...folder.threads.slice(0, previewCount),
+                  ...folderThreads.slice(0, previewCount),
                   ...routeThreadOnly(tail, routeRowThreadKey),
                 ],
             hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
@@ -1101,6 +1106,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const hearthRoles = useHearthThreadRoles(primaryEnvironmentId);
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -1523,6 +1529,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Shown archived projects keep their folders, so one with no threads can be unarchived.
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.archived ? showArchivedProjects : group.pinned),
+    isLeadThread: (thread) =>
+      hearthRoleOf(hearthRoles, primaryEnvironmentId, thread)?.kind === "lead",
   });
 
   // Ranked across environments as the palette ranks them, so one
@@ -3751,6 +3759,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
+                          hearthRole={
+                            folderRow === undefined
+                              ? null
+                              : hearthRoleOf(hearthRoles, primaryEnvironmentId, thread)
+                          }
                           layout={rowLayout}
                           navigationParent={
                             folderRow ??

@@ -58,3 +58,68 @@ it("offers snooze on an active thread row inside a boring sidebar folder", async
     expect(row.getByRole("button", { name }).element().getBoundingClientRect().height).toBe(24);
   }
 });
+
+it("pins a project's Hearth lead first as Lead, with what it needs, and its sessions under it", async () => {
+  await page.viewport(1400, 900);
+  const solo = threadWithHistory("solo", 1);
+  const worker = threadWithHistory("worker", 1);
+  // Last by id, so only the pin puts it first.
+  const lead = threadWithHistory("zz-lead", 1);
+  const agent = (thread: typeof lead, role: string | null, status: "working" | "blocked") => ({
+    ref: `t3:${thread.id}`,
+    link: null,
+    project: "app",
+    title: thread.title,
+    purpose: "p",
+    status,
+    branch: null,
+    launched_at: "2026-12-01T00:00:00Z",
+    path: `agents/${thread.id}.md`,
+    role,
+  });
+  using _environment = installFakeEnvironment([lead, solo, worker], {
+    hearthOverview: {
+      schema: "hearth.overview/1",
+      owner: "alex",
+      coordinator: null,
+      projects: [],
+      agents: [agent(lead, "lead", "blocked"), agent(worker, null, "working")],
+      inbox: [
+        {
+          kind: "blocked",
+          title: lead.title,
+          detail: "OK to push 2 branches",
+          project: "app",
+          path: `agents/${lead.id}.md`,
+          link: null,
+          ref: `t3:${lead.id}`,
+          at: null,
+        },
+      ],
+    },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: true,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const leadRow = page.getByRole("button", { name: /^Lead: Thread zz-lead/ });
+  await expect.element(leadRow.getByText("Lead", { exact: true })).toBeInTheDocument();
+  await expect
+    .element(leadRow.getByText("Needs you: OK to push 2 branches", { exact: true }))
+    .toBeInTheDocument();
+  // The stored title is kept for the label; the row itself names the role.
+  expect(leadRow.element().textContent).not.toContain("Thread zz-lead");
+  const rows = page.getByTestId("sidebar-row-folder").elements();
+  expect(rows[0]).toBe(leadRow.element());
+  expect(rows).toHaveLength(3);
+  const workerRow = page.getByTestId("sidebar-row-folder").filter({ hasText: worker.title });
+  const soloRow = page.getByTestId("sidebar-row-folder").filter({ hasText: solo.title });
+  // Its session sits one step in; a thread Hearth did not launch stays where it was.
+  expect(workerRow.element().className).toContain("ps-12");
+  expect(soloRow.element().className).not.toContain("ps-12");
+});

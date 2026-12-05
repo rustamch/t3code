@@ -158,6 +158,7 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import type { HearthLeadState, HearthThreadRole } from "../hearth/hearthGroups";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -658,6 +659,9 @@ type SidebarThreadRowProps = {
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
   variant: "card" | "slim" | "folder" | "folder-multiline";
+  // A folder row's place under its project's Hearth lead: the lead reads "Lead" with its status
+  // under it, and its sessions hang under it.
+  hearthRole: HearthThreadRole | null;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   variantAction: SidebarSweepAction;
@@ -779,6 +783,34 @@ const NO_INTENT_PREFETCH = {
   onPointerDown: undefined,
 } as const;
 
+/** Under the lead's name: what it runs, or what it needs from the owner. */
+function LeadStatusLine(props: { readonly state: HearthLeadState }) {
+  const gt = useGT();
+  const { state } = props;
+  return (
+    <span
+      className={cn(
+        "min-w-0 truncate text-xs",
+        state.kind === "blocked" ? "text-warning" : "text-secondary-label",
+      )}
+    >
+      {state.kind === "blocked"
+        ? state.reason === null
+          ? gt`Needs you`
+          : gt`Needs you: ${{ reason: state.reason }}`
+        : state.sessions === 0
+          ? gt`No sessions running`
+          : gt`${plural(
+              { count: state.sessions },
+              {
+                one: part`Running ${{ count: state.sessions }} session`,
+                other: part`Running ${{ count: state.sessions }} sessions`,
+              },
+            )}`}
+    </span>
+  );
+}
+
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -804,6 +836,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     thread,
     variant,
     variantAction,
+    hearthRole,
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
@@ -1191,8 +1224,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
 
+  const isLead = hearthRole?.kind === "lead";
+  // The stored title stays; the lead's row names its role, and its full title is in the label.
+  const displayTitle = isLead ? gt`Lead` : thread.title;
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: isLead ? gt`Lead: ${{ title: thread.title }}` : thread.title,
     statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
@@ -1227,7 +1263,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
+        isLead ? "font-semibold" : shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
@@ -1250,9 +1286,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       : "text-secondary-label/70",
               ),
       )}
-      dir={textDirection(thread.title)}
+      dir={textDirection(displayTitle)}
     >
-      {thread.title}
+      {displayTitle}
       {isRegeneratingTitle ? (
         <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
       ) : null}
@@ -1720,6 +1756,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
+    const leadState = hearthRole?.kind === "lead" ? hearthRole.state : null;
+    // The lead always takes two lines: its status sits under its name.
+    const stacked = multiline || leadState !== null;
     return (
       <li
         data-thread-item={threadKey}
@@ -1727,7 +1766,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
-          metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          ((metaLine !== null && multiline) || leadState !== null) &&
+            "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1747,11 +1787,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                multiline
+                stacked
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
                 inFolder && "ps-9",
+                // A lead's sessions sit one step in, under it.
+                hearthRole?.kind === "session" && "ps-12",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -1763,8 +1805,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             />
           }
         >
+          {leadState === null ? null : (
+            <span
+              aria-hidden
+              className={cn(
+                "absolute inset-y-2 start-6 w-0.5 rounded-full",
+                leadState.kind === "blocked" ? "bg-error" : "bg-primary",
+              )}
+            />
+          )}
+          {hearthRole?.kind === "session" ? (
+            <span
+              aria-hidden
+              className="absolute start-8 top-1/2 -translate-y-1/2 text-sidebar-muted-foreground/60 text-xs"
+            >
+              ↳
+            </span>
+          ) : null}
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div className={stacked ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
             {inFolder ? null : (
               <span
                 className={cn(
@@ -1955,6 +2014,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {multiline ? metaLine : null}
+          {leadState === null ? null : <LeadStatusLine state={leadState} />}
         </ThreadHoverCardTrigger>
       </li>
     );
